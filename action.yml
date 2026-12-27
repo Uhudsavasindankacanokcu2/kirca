@@ -1,0 +1,64 @@
+name: "kirca Hardware Verification Gate"
+description: "Run SPICE simulation, 2-layer PCB auto-routing, IPC-2221 thermal DRC, and inline assert hardware contracts on .kirc boards"
+author: "Berkan Sal"
+branding:
+  icon: "cpu"
+  color: "green"
+inputs:
+  spec:
+    description: "Path to .kirc board file or built-in template ID"
+    required: true
+    default: "usb-ldo-3v3"
+  render:
+    description: "Optional output PNG path for studio render"
+    required: false
+    default: ""
+  fab:
+    description: "Optional output ZIP path for RS-274X Gerbers + Excellon + BOM + CPL"
+    required: false
+    default: ""
+  kicad:
+    description: "Optional output path for KiCad 8 .kicad_pcb"
+    required: false
+    default: ""
+  version:
+    description: "kirca release version (default: latest)"
+    required: false
+    default: "latest"
+runs:
+  using: "composite"
+  steps:
+    - name: Install kirca
+      shell: bash
+      env:
+        KIRCA_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+        ARCH="$(uname -m)"
+        case "$ARCH" in
+          x86_64|amd64) ARCH="x86_64" ;;
+          arm64|aarch64) ARCH="aarch64" ;;
+        esac
+        BIN="kirca-${OS}-${ARCH}"
+        if [ "$KIRCA_VERSION" = "latest" ]; then
+          URL="https://github.com/Uhudsavasindankacanokcu2/kirca/releases/latest/download/${BIN}"
+        else
+          URL="https://github.com/Uhudsavasindankacanokcu2/kirca/releases/download/${KIRCA_VERSION}/${BIN}"
+        fi
+        curl -fsSL "$URL" -o /usr/local/bin/kirca
+        chmod +x /usr/local/bin/kirca
+    - name: Evaluate hardware spec
+      shell: bash
+      env:
+        KIRCA_SPEC: ${{ inputs.spec }}
+        KIRCA_RENDER: ${{ inputs.render }}
+        KIRCA_FAB: ${{ inputs.fab }}
+        KIRCA_KICAD: ${{ inputs.kicad }}
+      run: |
+        set -euo pipefail
+        ARGS=(eval "$KIRCA_SPEC" --strict)
+        [ -n "$KIRCA_RENDER" ] && ARGS+=(--render "$KIRCA_RENDER")
+        [ -n "$KIRCA_FAB" ] && ARGS+=(--fab "$KIRCA_FAB")
+        [ -n "$KIRCA_KICAD" ] && ARGS+=(--kicad "$KIRCA_KICAD")
+        kirca "${ARGS[@]}"

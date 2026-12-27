@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Format check
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit and self-tests
+        run: cargo test
+      - name: Release selftest and bench
+        run: |
+          cargo build --release
+          ./target/release/kirca selftest
+          ./target/release/kirca bench
+
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build and verify WebAssembly studio module
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustc --edition 2021 --crate-type cdylib -C opt-level=s -C lto=yes -C strip=symbols --target wasm32-unknown-unknown src/lib.rs -o /tmp/kirca.wasm
+          ls -lh /tmp/kirca.wasm
+          node -e '
+            const fs = require("fs");
+            const bytes = fs.readFileSync("/tmp/kirca.wasm");
+            WebAssembly.instantiate(bytes).then(({instance}) => {
+              const e = instance.exports;
+              const call = (fn, s, ...args) => {
+                const b = new TextEncoder().encode(s);
+                const p = e.kirca_alloc_input(b.length);
+                new Uint8Array(e.memory.buffer, p, b.length).set(b);
+                const rc = fn(...args);
+                const rp = e.kirca_result_ptr();
+                const rl = e.kirca_result_len();
+                return { rc, out: new Uint8Array(e.memory.buffer, rp, rl).slice() };
+              };
+              const tpl = call(e.kirca_wasm_template, "usb-ldo-3v3");
+              if (tpl.rc !== 0) process.exit(1);
+              const spec = new TextDecoder().decode(tpl.out);
+              const ev = call(e.kirca_wasm_eval_json, spec);
+              if (ev.rc !== 0) process.exit(1);
+              const png = call(e.kirca_wasm_render_png, spec, 0);
+              if (png.rc !== 0 || png.out[0] !== 0x89) process.exit(1);
+              const zip = call(e.kirca_wasm_gerber_zip, spec);
+              if (zip.rc !== 0 || zip.out[0] !== 0x50) process.exit(1);
+              console.log("WASM CI verified:", png.out.length, "B png,", zip.out.length, "B zip");
+            });
+          '

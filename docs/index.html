@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>kirca Studio | Pure-Rust WebAssembly SPICE + 2L PCB + Thermal DRC</title>
+<meta name="description" content="Simulate SPICE circuits, auto-route 2-layer PCBs, verify IPC-2221 thermal contracts, and export KiCad 8 + Gerber ZIP entirely inside your browser via 282 KB zero-dependency Rust WebAssembly." />
+<style>
+  :root {
+    --bg: #080c12;
+    --panel: #0e141e;
+    --panel2: #121a26;
+    --border: #202d40;
+    --text: #e6edf7;
+    --muted: #8a9bb5;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --amber: #f59e0b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); height: 100%; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; border-bottom: 1px solid var(--border); background: #0a0f17; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { font-size: 16px; margin: 0; letter-spacing: 0.4px; font-family: var(--mono); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); font-family: var(--mono); }
+  .pill.pass { background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.45); color: #86efac; }
+  .pill.fail { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+  .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button, a.btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 11px; border-radius: 6px; font-size: 12px; font-family: var(--mono);
+    cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+  }
+  button:hover, a.btn:hover { border-color: var(--accent); color: #fff; }
+  button.primary { background: #0c2b3d; border-color: #256f96; color: #bae6fd; }
+  button.fixbtn { background: #14321e; border-color: #22c55e; color: #bbf7d0; display: none; }
+  button.active { background: #13283c; border-color: var(--accent); color: #e0f2fe; }
+  main {
+    display: grid; grid-template-columns: minmax(340px, 44%) 1fr; height: calc(100vh - 54px);
+  }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; height: auto; }
+  }
+  .left {
+    border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0;
+  }
+  .toolbar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border);
+    background: var(--panel); flex-wrap: wrap;
+  }
+  .toolbar label { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    padding: 5px 8px; border-radius: 6px; font-family: var(--mono); font-size: 12px;
+  }
+  textarea {
+    flex: 1; width: 100%; border: 0; outline: 0; resize: none; padding: 12px 14px;
+    background: #090e16; color: #dbe7f5; font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
+    min-height: 360px; tab-size: 2;
+  }
+  .telemetry {
+    border-top: 1px solid var(--border); background: var(--panel); padding: 10px 12px;
+    max-height: 260px; overflow: auto; font-family: var(--mono); font-size: 11.5px;
+  }
+  .right {
+    display: flex; flex-direction: column; min-height: 0; background: #070b10;
+  }
+  .viewport {
+    flex: 1; display: flex; align-items: center; justify-content: center; padding: 14px; overflow: auto; min-height: 380px;
+  }
+  .viewport img {
+    max-width: 100%; max-height: 100%; border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 12px 34px rgba(0,0,0,0.55); background: #0b1017;
+  }
+  .viewport .svg-wrap {
+    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  }
+  .viewport .svg-wrap svg {
+    max-width: 100%; max-height: 100%; border: 1px solid var(--border); border-radius: 8px;
+  }
+  .grid-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .card { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; }
+  .card h3 { margin: 0 0 5px 0; font-size: 10.5px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.6px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 1.5px 0; }
+  .ok { color: var(--green); }
+  .err { color: var(--red); }
+  .warn { color: var(--amber); }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  }
+  .modal {
+    width: min(620px, 100%); background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal textarea { min-height: 200px; border: 1px solid var(--border); border-radius: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true">
+      <rect x="4" y="4" width="56" height="56" rx="12" fill="#0d281f" stroke="#22c55e" stroke-width="3"/>
+      <path d="M16 20 H30 L38 28 H48 M16 44 H28 L36 36 H48" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="16" cy="20" r="4.5" fill="#fbbf24"/><circle cx="48" cy="28" r="4.5" fill="#fbbf24"/>
+      <circle cx="16" cy="44" r="4.5" fill="#fbbf24"/><circle cx="48" cy="36" r="4.5" fill="#fbbf24"/>
+    </svg>
+    <h1>kirca studio</h1>
+    <span id="status-pill" class="pill">loading kirca.wasm...</span>
+    <span id="timing-pill" class="pill">0 ms</span>
+  </div>
+  <div class="actions">
+    <button id="btn-fix" class="fixbtn" type="button">Apply 220R Thermal Fix</button>
+    <button id="btn-spice" type="button">Import SPICE .cir</button>
+    <button id="btn-dl-png" type="button">PNG</button>
+    <button id="btn-dl-kicad" type="button">.kicad_pcb</button>
+    <button id="btn-dl-zip" class="primary" type="button">Gerber + BOM .zip</button>
+    <a class="btn" href="https://github.com/Uhudsavasindankacanokcu2/kirca" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</header>
+
+<main>
+  <section class="left">
+    <div class="toolbar">
+      <label for="preset">Preset:</label>
+      <select id="preset">
+        <option value="usb-ldo-3v3">usb-ldo-3v3 (5V -> 3.3V LDO + LED)</option>
+        <option value="buck-lc-filter">buck-lc-filter (20 kHz PWM LC Filter)</option>
+        <option value="rc-lowpass-1khz">rc-lowpass-1khz (AC Bode -3dB)</option>
+        <option value="opamp-noninverting-2x">opamp-noninverting-2x (2x Amp)</option>
+        <option value="mosfet-lowside-pwm">mosfet-lowside-pwm (SOT-23 Switch)</option>
+        <option value="led-overcurrent-bug">led-overcurrent-bug (Thermal DRC Demo)</option>
+      </select>
+      <button id="btn-run" class="primary" type="button" title="Ctrl/Cmd + Enter">Run</button>
+    </div>
+    <textarea id="editor" spellcheck="false" aria-label="kirca board specification"></textarea>
+    <div id="telemetry" class="telemetry">Initializing pure-Rust WebAssembly engine (0 crates, runs 100% locally in your browser)...</div>
+  </section>
+
+  <section class="right">
+    <div class="toolbar" id="view-tabs">
+      <button data-view="0" class="active" type="button">Quad Studio</button>
+      <button data-view="1" type="button">Top PCB</button>
+      <button data-view="2" type="button">2.5D Iso</button>
+      <button data-view="3" type="button">Oscilloscope / Bode</button>
+      <button data-view="4" type="button">Copper X-Ray</button>
+      <button data-view="svg" type="button">Blueprint SVG</button>
+    </div>
+    <div id="viewport" class="viewport">
+      <span style="color:var(--muted);font-family:var(--mono);font-size:13px;">Loading kirca.wasm...</span>
+    </div>
+  </section>
+</main>
+
+<div id="spice-modal" class="modal-bg" role="dialog" aria-modal="true" aria-label="Import SPICE netlist">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-family:var(--mono);font-size:13px;">Import Standard SPICE .cir Netlist</strong>
+      <button id="btn-spice-close" type="button">Close</button>
+    </div>
+    <textarea id="spice-input" spellcheck="false">* RC Lowpass Filter
+V1 VIN 0 DC 0 AC 1
+R1 VIN VOUT 1k
+C1 VOUT 0 100n
+.ac dec 20 10 1Meg
+.end</textarea>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button id="btn-spice-convert" class="primary" type="button">Convert to .kirc and Simulate</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(async function () {
+  const editor = document.getElementById("editor");
+  const preset = document.getElementById("preset");
+  const viewport = document.getElementById("viewport");
+  const telemetry = document.getElementById("telemetry");
+  const statusPill = document.getElementById("status-pill");
+  const timingPill = document.getElementById("timing-pill");
+  const btnFix = document.getElementById("btn-fix");
+  const viewTabs = document.getElementById("view-tabs");
+  const spiceModal = document.getElementById("spice-modal");
+  const spiceInput = document.getElementById("spice-input");
+
+  let wasm = null;
+  let currentView = "0";
+  let lastPngUrl = null;
+  let debounceTimer = null;
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  function wasmCall(fn, inputStr, ...args) {
+    const bytes = encoder.encode(inputStr);
+    const ptr = wasm.kirca_alloc_input(bytes.length);
+    new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+    const rc = fn(...args);
+    const rptr = wasm.kirca_result_ptr();
+    const rlen = wasm.kirca_result_len();
+    const out = new Uint8Array(wasm.memory.buffer, rptr, rlen).slice();
+    return { rc, out };
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function loadPreset(name) {
+    const res = wasmCall(wasm.kirca_wasm_template, name);
+    if (res.rc === 0) {
+      editor.value = decoder.decode(res.out);
+      btnFix.style.display = name === "led-overcurrent-bug" ? "inline-flex" : "none";
+      evaluate();
+    }
+  }
+
+  function evaluate() {
+    if (!wasm) return;
+    const src = editor.value;
+    const t0 = performance.now();
+    const ev = wasmCall(wasm.kirca_wasm_eval_json, src);
+    if (ev.rc !== 0) {
+      const msg = decoder.decode(ev.out);
+      statusPill.textContent = "PARSE / SIM ERROR";
+      statusPill.className = "pill fail";
+      timingPill.textContent = (performance.now() - t0).toFixed(1) + " ms";
+      telemetry.innerHTML = '<div class="err">' + esc(msg) + "</div>";
+      return;
+    }
+
+    const data = JSON.parse(decoder.decode(ev.out));
+    if (currentView === "svg") {
+      const sv = wasmCall(wasm.kirca_wasm_blueprint_svg, src);
+      if (sv.rc === 0) {
+        viewport.innerHTML = '<div class="svg-wrap">' + decoder.decode(sv.out) + "</div>";
+      }
+    } else {
+      const viewCode = parseInt(currentView, 10) || 0;
+      const pn = wasmCall(wasm.kirca_wasm_render_png, src, viewCode);
+      if (pn.rc === 0) {
+        const blob = new Blob([pn.out], { type: "image/png" });
+        const url = URL.createObjectURL(blob);
+        if (lastPngUrl) URL.revokeObjectURL(lastPngUrl);
+        lastPngUrl = url;
+        viewport.innerHTML = '<img alt="kirca rendered board" src="' + url + '" />';
+      }
+    }
+    const elapsed = performance.now() - t0;
+
+    statusPill.textContent = data.passed ? "VERIFIED PASS" : "DRC / CONTRACT FAIL";
+    statusPill.className = "pill " + (data.passed ? "pass" : "fail");
+    timingPill.textContent = elapsed.toFixed(1) + " ms (WASM)";
+
+    const nodeRows = Object.entries(data.dc_voltages || {})
+      .map(([k, v]) => '<div class="row"><span>' + esc(k) + "</span><span>" + Number(v).toFixed(3) + " V</span></div>")
+      .join("");
+    const contractRows = (data.contracts || [])
+      .map((c) => '<div class="row"><span class="' + (c.passed ? "ok" : "err") + '">' + (c.passed ? "[PASS] " : "[FAIL] ") + esc(c.message || c.expr) + "</span></div>")
+      .join("") || '<div style="color:var(--muted)">No assert contracts</div>';
+    const drcRows = (data.drc || [])
+      .map((d) => '<div class="err">[' + esc(d.rule_id) + "] " + esc(d.detail) + "</div>")
+      .join("") || '<div class="ok">0 findings (IPC-2221 + clearance clean)</div>';
+
+    const r = data.routing || {};
+    telemetry.innerHTML =
+      '<div class="grid-stats">' +
+      '<div class="card"><h3>SPICE DC Nodes</h3>' + nodeRows + "</div>" +
+      '<div class="card"><h3>2-Layer Routing</h3>' +
+      '<div class="row"><span>Pads</span><span>' + (r.pads || 0) + "</span></div>" +
+      '<div class="row"><span>Segments</span><span>' + (r.segments || 0) + " (" + Number(r.total_trace_mm || 0).toFixed(1) + " mm)</span></div>" +
+      '<div class="row"><span>Vias</span><span>' + (r.vias || 0) + "</span></div>" +
+      '<div class="row"><span>Unrouted</span><span class="' + ((r.unrouted || 0) === 0 ? "ok" : "err") + '">' + (r.unrouted || 0) + "</span></div></div>" +
+      '<div class="card"><h3>Hardware Contracts</h3>' + contractRows + "</div>" +
+      '<div class="card"><h3>Thermal + Fab DRC</h3>' + drcRows + "</div></div>";
+  }
+
+  function downloadBytes(bytes, mime, filename) {
+    const blob = new Blob([bytes], { type: mime });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  try {
+    const resp = await fetch("./kirca.wasm");
+    if (!resp.ok) throw new Error("HTTP " + resp.status + " loading kirca.wasm");
+    const buf = await resp.arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(buf);
+    wasm = instance.exports;
+    loadPreset(preset.value);
+  } catch (err) {
+    statusPill.textContent = "WASM LOAD ERROR";
+    statusPill.className = "pill fail";
+    telemetry.innerHTML = '<div class="err">' + esc(err.message) + " (serve docs/ over HTTP or open GitHub Pages)</div>";
+  }
+
+  preset.addEventListener("change", () => loadPreset(preset.value));
+  btnFix.addEventListener("click", () => {
+    const res = wasmCall(wasm.kirca_wasm_template, "led-overcurrent-bug:fixed");
+    if (res.rc === 0) {
+      editor.value = decoder.decode(res.out);
+      btnFix.style.display = "none";
+      evaluate();
+    }
+  });
+  document.getElementById("btn-run").addEventListener("click", evaluate);
+  editor.addEventListener("input", () => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(evaluate, 80);
+  });
+  editor.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); evaluate(); }
+  });
+  viewTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-view]");
+    if (!btn) return;
+    currentView = btn.dataset.view;
+    viewTabs.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+    evaluate();
+  });
+  document.getElementById("btn-dl-png").addEventListener("click", () => {
+    if (!wasm) return;
+    const code = currentView === "svg" ? 0 : (parseInt(currentView, 10) || 0);
+    const res = wasmCall(wasm.kirca_wasm_render_png, editor.value, code);
+    if (res.rc === 0) downloadBytes(res.out, "image/png", "kirca-studio.png");
+  });
+  document.getElementById("btn-dl-kicad").addEventListener("click", () => {
+    if (!wasm) return;
+    const res = wasmCall(wasm.kirca_wasm_kicad_pcb, editor.value);
+    if (res.rc === 0) downloadBytes(res.out, "text/plain", "kirca-board.kicad_pcb");
+  });
+  document.getElementById("btn-dl-zip").addEventListener("click", () => {
+    if (!wasm) return;
+    const res = wasmCall(wasm.kirca_wasm_gerber_zip, editor.value);
+    if (res.rc === 0) downloadBytes(res.out, "application/zip", "kirca-fab-gerbers.zip");
+  });
+  document.getElementById("btn-spice").addEventListener("click", () => { spiceModal.style.display = "flex"; });
+  document.getElementById("btn-spice-close").addEventListener("click", () => { spiceModal.style.display = "none"; });
+  document.getElementById("btn-spice-convert").addEventListener("click", () => {
+    if (!wasm) return;
+    const res = wasmCall(wasm.kirca_wasm_import_spice, spiceInput.value);
+    if (res.rc === 0) {
+      editor.value = decoder.decode(res.out);
+      spiceModal.style.display = "none";
+      btnFix.style.display = "none";
+      evaluate();
+    } else {
+      alert("SPICE import error: " + decoder.decode(res.out));
+    }
+  });
+})();
+</script>
+</body>
+</html>

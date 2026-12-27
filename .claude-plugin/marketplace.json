@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "kirca",
+  "description": "Pure-Rust headless SPICE circuit simulator, 2-layer PCB auto-router, IPC-2221 thermal DRC, and Gerber/KiCad 8 engine for AI coding agents.",
+  "owner": {
+    "name": "Berkan Sal",
+    "url": "https://github.com/Uhudsavasindankacanokcu2"
+  },
+  "plugins": [
+    {
+      "name": "kirca",
+      "description": "Simulate SPICE (.op/.tran/.ac), route 2-layer PCBs, verify IPC-2221 thermal contracts, render studio PNGs, and export KiCad 8 + Gerber ZIPs.",
+      "source": "./",
+      "category": "development"
+    }
+  ]
+}
