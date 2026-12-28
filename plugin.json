@@ -1,16 +1,6 @@
 {
   "name": "kirca",
   "version": "1.0.0",
-  "description": "Pure-Rust headless SPICE circuit simulator, 2-layer PCB auto-router, IPC-2221 thermal DRC, and Gerber/KiCad 8 engine.",
-  "author": "Berkan Sal",
-  "license": "MIT",
-  "repository": "https://github.com/Uhudsavasindankacanokcu2/kirca",
-  "skills": [
-    "skills/kirca",
-    "skills/kirca-fab"
-  ],
-  "rules": [
-    "rules/AGENTS.md"
-  ],
-  "mcp": "mcp_config.json"
+  "description": "Zero-dependency Rust headless SPICE circuit simulator, 2-layer PCB auto-router, IPC-2221 thermal DRC, and Gerber/KiCad 8 engine.",
+  "logo": "assets/logo.svg"
 }
