@@ -6,7 +6,8 @@ use std::io::{self, BufRead, Write};
 use crate::dsl::import_spice_cir;
 use crate::eval_source;
 use crate::export::{
-    export_gerber_zip, export_kicad_pcb, export_touchstone_s2p, render_blueprint_svg,
+    export_gerber_zip, export_kicad_pcb, export_kicad_sch, export_touchstone_s2p,
+    render_blueprint_svg,
 };
 use crate::json::{escape_json, parse_json, JsonVal};
 use crate::render_png::{render_studio_png, RenderView};
@@ -54,7 +55,7 @@ pub fn handle_mcp_request(line: &str) -> Option<String> {
         )),
         "notifications/initialized" => None,
         "tools/list" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"kirca_eval\",\"description\":\"SPICE-simulate (.op/.tran/.ac), 2-layer A* auto-route, IPC-2221 thermal DRC check, and optionally render PNG/SVG or export KiCad/Gerber ZIP from a .kirc spec or template.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"spec\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"render_png\":{{\"type\":\"string\"}},\"blueprint_svg\":{{\"type\":\"string\"}},\"kicad_pcb\":{{\"type\":\"string\"}},\"gerber_zip\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"kirca_inspect\",\"description\":\"Return structured JSON node voltages, transient ripple, AC -3dB cutoff, component thermal power, and DRC/contract results for a .kirc board.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"spec\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"kirca_templates\",\"description\":\"List or fetch built-in reference .kirc hardware specs (e.g. usb-ldo-3v3, rc-lowpass-1khz, buck-lc-filter, led-overcurrent-bug).\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"name\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"kirca_import_spice\",\"description\":\"Convert a standard SPICE .cir netlist into a routable .kirc board specification.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"netlist\":{{\"type\":\"string\"}}}},\"required\":[\"netlist\"]}}}}]}}}}",
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"kirca_eval\",\"description\":\"SPICE-simulate (.op/.tran/.ac), 2-layer A* auto-route, IPC-2221 thermal DRC check, and optionally render PNG/SVG or export KiCad/Gerber ZIP from a .kirc spec or template.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"spec\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"render_png\":{{\"type\":\"string\"}},\"blueprint_svg\":{{\"type\":\"string\"}},\"kicad_pcb\":{{\"type\":\"string\"}},\"kicad_sch\":{{\"type\":\"string\"}},\"gerber_zip\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"kirca_inspect\",\"description\":\"Return structured JSON node voltages, transient ripple, AC -3dB cutoff, component thermal power, and DRC/contract results for a .kirc board.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"spec\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"kirca_templates\",\"description\":\"List or fetch built-in reference .kirc hardware specs (e.g. usb-ldo-3v3, rc-lowpass-1khz, buck-lc-filter, led-overcurrent-bug).\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"name\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"kirca_import_spice\",\"description\":\"Convert a standard SPICE .cir netlist into a routable .kirc board specification.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"netlist\":{{\"type\":\"string\"}}}},\"required\":[\"netlist\"]}}}}]}}}}",
             id_json
         )),
         "tools/call" => {
@@ -129,6 +130,18 @@ fn dispatch_tool(name: &str, args: Option<&JsonVal>) -> Result<String, String> {
                 let pcb = export_kicad_pcb(&bundle);
                 fs::write(out, &pcb).map_err(|e| format!("write {}: {}", out, e))?;
                 notes.push(format!("exported KiCad: {} ({} bytes)", out, pcb.len()));
+            }
+            if let Some(out) = args
+                .and_then(|a| a.get("kicad_sch"))
+                .and_then(|v| v.as_str())
+            {
+                let sch = export_kicad_sch(&bundle);
+                fs::write(out, &sch).map_err(|e| format!("write {}: {}", out, e))?;
+                notes.push(format!(
+                    "exported KiCad schematic: {} ({} bytes)",
+                    out,
+                    sch.len()
+                ));
             }
             if let Some(out) = args
                 .and_then(|a| a.get("gerber_zip"))

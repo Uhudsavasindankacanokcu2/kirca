@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0 - 2026-12-28
+
+- 45-degree mitered PCB trace routing (`miter_traces_45deg`) replacing raw 90-degree Manhattan bends across all 2-layer and 4-layer boards.
+- IPC-2141 microstrip characteristic impedance `Z0` calculation (`z0_ohm()` inline contract function, printed in CLI/studio headers).
+- Native SPICE reverse-breakdown Zener diode (`zener(...)`) and Ebers-Moll NPN BJT (`npn(...)` / `bjt_npn(...)`) models, plus 8th reference template `bjt-zener-regulator`.
+- KiCad 8 Schematic (`.kicad_sch`) exporter (`--sch OUT.kicad_sch`, MCP `kicad_sch`, WASM `kirca_wasm_kicad_sch`, and `.kicad_sch` download in live WebAssembly Studio).
+- Photorealistic studio PNG overhaul: crisp mixed-case anti-aliased typography, FR-4 weave texture, embossed F.Cu specular copper tracks, metallic gull-wing IC leads, diode/Zener cathode polarity bars, multi-ring plated vias, and dual-trace AC Bode plots (Magnitude dB + dashed Phase deg + `-3 dB` crosshair callout).
+- Expanded deterministic self-test suite to `36/36`.
+
 ## 1.1.0 - 2026-12-28
 
 - 4-layer PCB stackup (`layers=4`): `In1.Cu` GND plane and `In2.Cu` power plane copper pours (`G36*` RS-274X Gerber pours `In1_Cu.gbr` / `In2_Cu.gbr`), KiCad 8 `(zone ...)` thermal relief spokes, and automatic plane-stitching vias (`Closes #1`).

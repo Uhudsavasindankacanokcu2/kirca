@@ -30,6 +30,17 @@ pub fn ipc2221_trace_ampacity_a(width_mm: f64) -> f64 {
     0.048 * dt_c.powf(0.44) * area_sq_mils.powf(0.725)
 }
 
+/// IPC-2141 external microstrip characteristic impedance Z0 (ohms) on FR-4 (er = 4.4, 1 oz Cu).
+/// Uses standard prepreg height h = 0.20 mm on 4-layer stackups and h = 1.52 mm on 2-layer boards.
+pub fn ipc2141_microstrip_z0_ohm(trace_width_mm: f64, layers: usize) -> f64 {
+    let er = 4.4f64;
+    let h = if layers >= 4 { 0.20 } else { 1.52 };
+    let t = 0.035;
+    let w = trace_width_mm.max(0.08);
+    let ratio = (5.98 * h) / (0.8 * w + t);
+    (87.0 / (er + 1.41).sqrt()) * ratio.max(1.05).ln()
+}
+
 pub fn run_drc(spec: &BoardSpec, sim: &SimResult, routed: &RoutedBoard) -> Vec<DrcFinding> {
     let mut findings = Vec::new();
     let keepout = 0.30;
@@ -169,7 +180,7 @@ pub fn evaluate_contracts(
     let mut results = Vec::with_capacity(spec.asserts.len());
     for a in &spec.asserts {
         let mut obs = Vec::new();
-        let passed = eval_bool_expr(&a.raw_expr, sim, routed, drc, &mut obs);
+        let passed = eval_bool_expr(&a.raw_expr, spec, sim, routed, drc, &mut obs);
         results.push(ContractResult {
             expr: a.raw_expr.clone(),
             message: a.message.clone(),
@@ -190,6 +201,7 @@ pub fn evaluate_contracts(
 
 fn eval_bool_expr(
     expr: &str,
+    spec: &BoardSpec,
     sim: &SimResult,
     routed: &RoutedBoard,
     drc: &[DrcFinding],
@@ -199,12 +211,12 @@ fn eval_bool_expr(
     if expr.contains("||") {
         return expr
             .split("||")
-            .any(|part| eval_bool_expr(part.trim(), sim, routed, drc, obs));
+            .any(|part| eval_bool_expr(part.trim(), spec, sim, routed, drc, obs));
     }
     if expr.contains("&&") {
         return expr
             .split("&&")
-            .all(|part| eval_bool_expr(part.trim(), sim, routed, drc, obs));
+            .all(|part| eval_bool_expr(part.trim(), spec, sim, routed, drc, obs));
     }
 
     let ops = [">=", "<=", "==", "!=", ">", "<"];
@@ -212,8 +224,8 @@ fn eval_bool_expr(
         if let Some(pos) = expr.find(op) {
             let lhs_s = expr[..pos].trim();
             let rhs_s = expr[pos + op.len()..].trim();
-            let lv = eval_num_atom(lhs_s, sim, routed, drc);
-            let rv = eval_num_atom(rhs_s, sim, routed, drc);
+            let lv = eval_num_atom(lhs_s, spec, sim, routed, drc);
+            let rv = eval_num_atom(rhs_s, spec, sim, routed, drc);
             if let (Some(l), Some(r)) = (lv, rv) {
                 obs.push(format!("{}={:.4}", lhs_s, l));
                 return match op {
@@ -234,6 +246,7 @@ fn eval_bool_expr(
 
 fn eval_num_atom(
     s: &str,
+    spec: &BoardSpec,
     sim: &SimResult,
     routed: &RoutedBoard,
     drc: &[DrcFinding],
@@ -256,6 +269,7 @@ fn eval_num_atom(
             "drc_errors" => Some(drc.iter().filter(|d| d.severity == "error").count() as f64),
             "unrouted" => Some(routed.unrouted.len() as f64),
             "vias" => Some(routed.vias.len() as f64),
+            "z0_ohm" | "z0" => Some(ipc2141_microstrip_z0_ohm(spec.trace_width_mm, spec.layers)),
             _ => None,
         }
     } else {

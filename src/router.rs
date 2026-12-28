@@ -148,8 +148,9 @@ pub fn route_board(spec: &BoardSpec) -> RoutedBoard {
     mark_board_outline(&mut pad_grid, layers, rows, cols);
     mark_pad_obstacles(&mut pad_grid, &pads, &net_ids, layers, rows, cols);
 
-    let (traces, vias, unrouted) =
+    let (raw_traces, vias, unrouted) =
         run_routing_pass(spec, &pads, &jobs, &pad_grid, layers, rows, cols);
+    let traces = miter_traces_45deg(raw_traces);
 
     let total_trace_mm = traces
         .iter()
@@ -224,6 +225,75 @@ fn build_inner_planes(spec: &BoardSpec, pads: &[PlacedPad]) -> (Vec<PlaneZone>, 
         }
     }
     (planes, stitch)
+}
+
+/// Convert adjacent 90-degree orthogonal trace bends on the same net/layer into true
+/// 45-degree chamfered PCB corners (standard professional EDA miter routing).
+fn miter_traces_45deg(mut segs: Vec<TraceSeg>) -> Vec<TraceSeg> {
+    if segs.len() < 2 {
+        return segs;
+    }
+    let mut out = Vec::with_capacity(segs.len() + segs.len() / 3);
+    let mut i = 0;
+    while i < segs.len() {
+        if i + 1 < segs.len() {
+            let a = &segs[i];
+            let b = &segs[i + 1];
+            let same_chain = a.net == b.net
+                && a.layer == b.layer
+                && (a.x2 - b.x1).abs() < 1e-4
+                && (a.y2 - b.y1).abs() < 1e-4;
+            if same_chain {
+                let dx1 = a.x2 - a.x1;
+                let dy1 = a.y2 - a.y1;
+                let dx2 = b.x2 - b.x1;
+                let dy2 = b.y2 - b.y1;
+                let len1 = dx1.hypot(dy1);
+                let len2 = dx2.hypot(dy2);
+                let is_ortho = (dx1.abs() < 1e-4
+                    && dy2.abs() < 1e-4
+                    && dy1.abs() > 0.7
+                    && dx2.abs() > 0.7)
+                    || (dy1.abs() < 1e-4 && dx2.abs() < 1e-4 && dx1.abs() > 0.7 && dy2.abs() > 0.7);
+                if is_ortho && len1 >= 0.75 && len2 >= 0.75 {
+                    let ch = (len1.min(len2) * 0.32).clamp(0.25, 0.75);
+                    let ux1 = dx1 / len1;
+                    let uy1 = dy1 / len1;
+                    let ux2 = dx2 / len2;
+                    let uy2 = dy2 / len2;
+                    let mx1 = a.x2 - ux1 * ch;
+                    let my1 = a.y2 - uy1 * ch;
+                    let mx2 = b.x1 + ux2 * ch;
+                    let my2 = b.y1 + uy2 * ch;
+                    out.push(TraceSeg {
+                        net: a.net.clone(),
+                        layer: a.layer,
+                        x1: a.x1,
+                        y1: a.y1,
+                        x2: mx1,
+                        y2: my1,
+                        width_mm: a.width_mm,
+                    });
+                    out.push(TraceSeg {
+                        net: a.net.clone(),
+                        layer: a.layer,
+                        x1: mx1,
+                        y1: my1,
+                        x2: mx2,
+                        y2: my2,
+                        width_mm: a.width_mm,
+                    });
+                    segs[i + 1].x1 = mx2;
+                    segs[i + 1].y1 = my2;
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        out.push(segs[i].clone());
+        i += 1;
+    }
+    out
 }
 
 fn run_routing_pass(

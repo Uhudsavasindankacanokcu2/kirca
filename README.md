@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Headless SPICE circuit simulator, 2-layer PCB auto-router, IPC-2221 thermal DRC, and Gerber/KiCad 8 engine in a single 619 KB Rust binary (zero crates, zero GPU).</strong>
+  <strong>Headless SPICE circuit simulator, 45-degree mitered 2L/4L PCB auto-router, IPC-2221/IPC-2141 DRC, and KiCad 8/Gerber engine in a single 668 KB Rust binary (zero crates, zero GPU).</strong>
 </p>
 
 <p align="center">
@@ -33,26 +33,26 @@
 
 Designing and verifying a small PCB normally forces you (or an AI coding agent) to stitch together ~2.0 GB of GUI tools: KiCad, ngspice, FreeRouting, a Python script for BOM/CPL, and a headless display server just to preview the board. None of them share a single source of truth, and none of them stop a build when a 0603 resistor silently dissipates 260 mW or a 0.15 mm trace carries 2.5 A.
 
-`kirca` collapses that whole loop into one self-contained Rust binary (`619 KB` native, `282 KB` WebAssembly, `0` external crates):
+`kirca` collapses that whole loop into one self-contained Rust binary (`668 KB` native, `292 KB` WebAssembly, `0` external crates):
 
-1. Write a declarative `.kirc` board spec (or import an existing SPICE `.cir` netlist).
-2. `kirca` solves non-linear SPICE `.op` DC Newton-Raphson, `.tran` Backward-Euler transient waveforms, and `.ac` Complex64 Bode sweeps.
-3. It routes `F.Cu` and `B.Cu` on a `0.25 mm` A* grid with automatic via insertion.
-4. It runs SPICE-coupled IPC-2221 copper trace RMS ampacity checks, SMD package thermal derating checks, courtyard/keepout DRC, and inline `assert` hardware contracts (exiting with code `3` on failure).
-5. It renders a `1200x820` 4-panel studio PNG without a GPU, and writes KiCad 8 `.kicad_pcb`, dimensioned SVG blueprints, SPICE `.cir`, and a fab-ready PKZIP archive containing RS-274X Gerbers, Excellon drill, `bom.csv`, and `cpl.csv`.
+1. Write a declarative `.kirc` board spec (or import an existing SPICE `.cir` netlist with `.subckt` macro expansion).
+2. `kirca` solves non-linear SPICE `.op` DC Newton-Raphson (including Zener diodes and Ebers-Moll NPN BJTs), `.tran` Backward-Euler transient waveforms, and `.ac` Complex64 Bode sweeps (magnitude + phase + `-3 dB` cutoff).
+3. It routes `F.Cu` and `B.Cu` (plus `In1.Cu`/`In2.Cu` 4-layer copper planes) on a `0.25 mm` A* grid with automatic via insertion and 45-degree mitered trace chamfering.
+4. It runs SPICE-coupled IPC-2221 copper trace RMS ampacity checks, IPC-2141 microstrip impedance `Z0` (`z0_ohm()`), SMD package thermal derating checks, courtyard/keepout DRC, and inline `assert` hardware contracts (exiting with code `3` on failure).
+5. It renders a `1200x820` 4-panel studio PNG without a GPU, and writes KiCad 8 `.kicad_pcb` + `.kicad_sch`, Touchstone `.s2p`, dimensioned SVG blueprints, SPICE `.cir`, and a fab-ready PKZIP archive containing RS-274X Gerbers, Excellon drill, `bom.csv`, and `cpl.csv`.
 
 | Metric | KiCad + ngspice + FreeRouting | `kirca` |
 | :--- | :--- | :--- |
-| Install footprint | ~2.0 GB + X11/OpenGL/JVM | **619 KB** native / **282 KB** WASM |
+| Install footprint | ~2.0 GB + X11/OpenGL/JVM | **668 KB** native / **292 KB** WASM |
 | External dependencies | Qt, OpenGL, Java, ngspice, Python | **0** crates (Rust stdlib only) |
-| SPICE + 2L route + thermal DRC | Seconds across 3 tools | **0.99 ms** (`usb-ldo-3v3`, Apple M2) |
-| Full pipeline + 1200x820 studio PNG + Gerber ZIP | Manual export / headless xvfb | **32.30 ms** end-to-end |
-| SPICE-coupled IPC-2221 + SMD thermal DRC | Manual spreadsheets | Built-in, blocks CI via exit `3` |
+| SPICE + 2L route + thermal DRC | Seconds across 3 tools | **0.98 ms** (`usb-ldo-3v3`, Apple M2) |
+| Full pipeline + 1200x820 studio PNG + Gerber ZIP | Manual export / headless xvfb | **32.48 ms** end-to-end |
+| SPICE-coupled IPC-2221 + IPC-2141 Z0 + SMD DRC | Manual spreadsheets | Built-in, blocks CI via exit `3` |
 | Browser playground | Not available | [Live WASM Studio](https://uhudsavasindankacanokcu2.github.io/kirca/) (runs 100% client-side) |
 
 ## Live WebAssembly Studio
 
-Open **[uhudsavasindankacanokcu2.github.io/kirca](https://uhudsavasindankacanokcu2.github.io/kirca/)** to edit `.kirc` specs or paste SPICE `.cir` netlists directly in your browser. Everything runs locally inside `docs/kirca.wasm` (`282 KB`) with zero backend calls, including real-time PNG/SVG rendering and 1-click `.kicad_pcb` + Gerber ZIP downloads.
+Open **[uhudsavasindankacanokcu2.github.io/kirca](https://uhudsavasindankacanokcu2.github.io/kirca/)** to edit `.kirc` specs or paste SPICE `.cir` netlists directly in your browser. Everything runs locally inside `docs/kirca.wasm` (`292 KB`) with zero backend calls, including real-time PNG/SVG rendering and 1-click `.kicad_sch` + `.kicad_pcb` + `.s2p` + Gerber ZIP downloads.
 
 ## Catching a hardware bug before fab
 

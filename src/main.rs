@@ -6,7 +6,7 @@ use std::process;
 use kirca::dsl::import_spice_cir;
 use kirca::eval_source;
 use kirca::export::{
-    export_gerber_zip, export_kicad_pcb, export_spice_cir, export_touchstone_s2p,
+    export_gerber_zip, export_kicad_pcb, export_kicad_sch, export_spice_cir, export_touchstone_s2p,
     render_blueprint_svg,
 };
 use kirca::mcp::serve_stdio;
@@ -27,14 +27,15 @@ USAGE:
 COMMANDS:
   eval <FILE.kirc|TEMPLATE|-> [--render OUT.png] [--view quad|top|iso|scope|xray]
                               [--draw OUT.svg] [--fab OUT.zip] [--kicad OUT.kicad_pcb]
-                              [--netlist OUT.cir] [--s2p OUT.s2p] [--strict] [--json]
-                        Simulate SPICE (.op/.tran/.ac), auto-route 2L/4L PCB, run IPC-2221 DRC, check contracts, and emit artifacts
+                              [--sch OUT.kicad_sch] [--netlist OUT.cir] [--s2p OUT.s2p]
+                              [--strict] [--json]
+                        Simulate SPICE (.op/.tran/.ac), auto-route 2L/4L PCB (45-deg mitered), run IPC-2221/IPC-2141 DRC, check contracts, and emit artifacts
   import <FILE.cir|-> [-o OUT.kirc]
                         Convert a standard SPICE .cir netlist into an auto-placed .kirc board spec
   templates [--show <ID>] [--fixed] [--verify-all]
-                        List, print, or verify all 6 built-in hardware reference designs
+                        List, print, or verify all 8 built-in hardware reference designs
   mcp                   Run 4-tool stdio JSON-RPC 2.0 MCP server
-  selftest              Run 28 built-in deterministic physics, routing, DRC, and export tests
+  selftest              Run 36 built-in deterministic physics, routing, DRC, and export tests
   bench                 Benchmark full end-to-end SPICE + routing + PNG + Gerber pipeline
 
 FLAGS:
@@ -120,6 +121,7 @@ fn cmd_eval(args: &[String]) -> i32 {
     let mut draw_path: Option<String> = None;
     let mut fab_path: Option<String> = None;
     let mut kicad_path: Option<String> = None;
+    let mut sch_path: Option<String> = None;
     let mut netlist_path: Option<String> = None;
     let mut s2p_path: Option<String> = None;
     let mut strict = false;
@@ -146,6 +148,10 @@ fn cmd_eval(args: &[String]) -> i32 {
             }
             "--kicad" if i + 1 < args.len() => {
                 kicad_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--sch" if i + 1 < args.len() => {
+                sch_path = Some(args[i + 1].clone());
                 i += 2;
             }
             "--netlist" if i + 1 < args.len() => {
@@ -215,6 +221,13 @@ fn cmd_eval(args: &[String]) -> i32 {
     if let Some(p) = kicad_path {
         let pcb = export_kicad_pcb(&bundle);
         if let Err(e) = fs::write(&p, &pcb) {
+            eprintln!("write {}: {}", p, e);
+            return 1;
+        }
+    }
+    if let Some(p) = sch_path {
+        let sch = export_kicad_sch(&bundle);
+        if let Err(e) = fs::write(&p, &sch) {
             eprintln!("write {}: {}", p, e);
             return 1;
         }

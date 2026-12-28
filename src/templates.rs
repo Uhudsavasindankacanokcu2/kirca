@@ -1,4 +1,4 @@
-//! Six built-in real-world hardware reference designs verified with SPICE + PCB routing + DRC.
+//! Eight built-in real-world hardware reference designs verified with SPICE + PCB routing + DRC.
 
 pub struct HardwareTemplate {
     pub id: &'static str,
@@ -18,7 +18,7 @@ pub fn find_template(id: &str) -> Option<&'static HardwareTemplate> {
         .find(|t| t.id.eq_ignore_ascii_case(id.trim()))
 }
 
-static TEMPLATES: [HardwareTemplate; 7] = [
+static TEMPLATES: [HardwareTemplate; 8] = [
     HardwareTemplate {
         id: "usb-ldo-3v3",
         category: "power",
@@ -206,6 +206,35 @@ static TEMPLATES: [HardwareTemplate; 7] = [
 
   assert cutoff_hz(VOUT) >= 14000 && cutoff_hz(VOUT) <= 20000, "Pi-filter -3dB corner around 17.5 kHz"
   assert drc_errors() == 0 && unrouted() == 0, "Zero DRC on 4-layer stackup"
+}
+"#,
+        fixed_spec: None,
+    },
+    HardwareTemplate {
+        id: "bjt-zener-regulator",
+        category: "power-analog",
+        summary: "Discrete 5.1V Zener + NPN BJT emitter-follower series regulator with IPC-2141 Z0 impedance verification",
+        spec: r#"board "bjt_zener_regulator" size=(48mm, 30mm) layers=2 mask=emerald trace=0.35mm {
+  vin   = net("VIN")
+  vref  = net("VREF")
+  vout  = net("VOUT")
+  gnd   = net("GND")
+
+  j1 = connector("J1", HDR2, pins=[vin, gnd], at=(6mm, 15mm))
+  v1 = vsource("V1", pos=vin, neg=gnd, dc=9.0, sine=(9.0, 0.5, 500Hz))
+  rb = resistor("RB", 0805, val=470, at=(16mm, 10mm), a=vin, b=vref)
+  dz = zener("DZ1", 0805, vz=5.1, at=(16mm, 20mm), a=gnd, k=vref)
+  q1 = npn("Q1", SOT23, b=vref, e=vout, c=vin, beta=120, at=(28mm, 15mm))
+  c1 = capacitor("C1", 0805, val=1u, at=(38mm, 10mm), a=vout, b=gnd)
+  rl = resistor("RL", 1206, val=470, at=(38mm, 20mm), a=vout, b=gnd)
+
+  sim tran(dt=20us, stop=4ms)
+
+  assert dc(VREF) >= 4.95 && dc(VREF) <= 5.35, "5.1V Zener reference holds tight"
+  assert dc(VOUT) >= 4.10 && dc(VOUT) <= 4.75, "NPN emitter follower regulates Vz - Vbe"
+  assert vpp(VOUT) <= 0.15, "Line ripple rejected by Zener + BJT stage"
+  assert z0_ohm() >= 80 && z0_ohm() <= 145, "IPC-2141 2-layer microstrip Z0 in expected band"
+  assert drc_errors() == 0 && unrouted() == 0, "Zero DRC and 100% routed"
 }
 "#,
         fixed_spec: None,

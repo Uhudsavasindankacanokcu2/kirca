@@ -722,6 +722,17 @@ pub enum CompKind {
         vth: f64,
         kp: f64,
     },
+    Zener {
+        vz: f64,
+        is_sat: f64,
+        n_ideal: f64,
+        vf_nom: f64,
+    },
+    BjtNpn {
+        beta: f64,
+        vbe_on: f64,
+        vce_sat: f64,
+    },
     Connector,
 }
 
@@ -1467,6 +1478,90 @@ fn build_component<F: Fn(&str) -> String>(
                 placed_explicit,
                 pins: vec![a, k],
                 value_label: format!("Vf={:.1}V", vf_nom),
+            })
+        }
+        "zener" => {
+            let a = resolve_net(
+                args.kv
+                    .get("a")
+                    .or_else(|| args.kv.get("anode"))
+                    .map(|s| s.as_str())
+                    .unwrap_or("GND"),
+            );
+            let k = resolve_net(
+                args.kv
+                    .get("k")
+                    .or_else(|| args.kv.get("cathode"))
+                    .or_else(|| args.kv.get("b"))
+                    .map(|s| s.as_str())
+                    .unwrap_or("VREG"),
+            );
+            let vz = args
+                .kv
+                .get("vz")
+                .or_else(|| args.kv.get("val"))
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(5.1);
+            let vf_nom = args
+                .kv
+                .get("vf")
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(0.7);
+            let n_ideal = 1.5;
+            let is_sat = is_from_vf(vf_nom, n_ideal, 0.010);
+            Ok(Component {
+                id,
+                kind: CompKind::Zener {
+                    vz,
+                    is_sat,
+                    n_ideal,
+                    vf_nom,
+                },
+                package: pkg_from_arg(Package::Smd0805),
+                x_mm,
+                y_mm,
+                rot_deg,
+                placed_explicit,
+                pins: vec![a, k],
+                value_label: format!("Vz={:.1}V", vz),
+            })
+        }
+        "npn" | "bjt_npn" => {
+            // SOT-23 pinout: 1=Base, 2=Emitter, 3=Collector
+            let b_net = resolve_net(args.kv.get("b").map(|s| s.as_str()).unwrap_or("BASE"));
+            let e_net = resolve_net(args.kv.get("e").map(|s| s.as_str()).unwrap_or("GND"));
+            let c_net = resolve_net(args.kv.get("c").map(|s| s.as_str()).unwrap_or("VCC"));
+            let beta = args
+                .kv
+                .get("beta")
+                .or_else(|| args.kv.get("hfe"))
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(150.0)
+                .clamp(10.0, 600.0);
+            let vbe_on = args
+                .kv
+                .get("vbe")
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(0.68);
+            let vce_sat = args
+                .kv
+                .get("vce_sat")
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(0.20);
+            Ok(Component {
+                id,
+                kind: CompKind::BjtNpn {
+                    beta,
+                    vbe_on,
+                    vce_sat,
+                },
+                package: pkg_from_arg(Package::Sot23),
+                x_mm,
+                y_mm,
+                rot_deg,
+                placed_explicit,
+                pins: vec![b_net, e_net, c_net],
+                value_label: format!("NPN hFE={:.0}", beta),
             })
         }
         "led" => {

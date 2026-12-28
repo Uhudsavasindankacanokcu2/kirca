@@ -1,6 +1,6 @@
 {
   "name": "kirca",
-  "version": "1.1.0",
-  "description": "Zero-dependency Rust headless SPICE circuit simulator, 2-layer PCB auto-router, IPC-2221 thermal DRC, and Gerber/KiCad 8 engine.",
+  "version": "2.0.0",
+  "description": "Zero-dependency Rust headless SPICE circuit simulator, 45-deg mitered 2L/4L PCB auto-router, IPC-2221/IPC-2141 DRC, photorealistic studio PNG renderer, and KiCad 8/Gerber engine.",
   "logo": "assets/logo.svg"
 }

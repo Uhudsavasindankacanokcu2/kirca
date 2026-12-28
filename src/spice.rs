@@ -436,6 +436,84 @@ fn stamp_nonlinear_devices(
                 let ieq = ids - gds * vds - gm * vgs;
                 stamp_i(rhs, nd, ns, ieq);
             }
+            CompKind::Zener {
+                vz,
+                is_sat,
+                n_ideal,
+                ..
+            } => {
+                // pins: 0=Anode, 1=Cathode; forward Shockley + reverse Zener breakdown at V(k)-V(a) >= vz
+                let na = nets.node(comp.pins.first().map(|s| s.as_str()).unwrap_or(""));
+                let nk = nets.node(comp.pins.get(1).map(|s| s.as_str()).unwrap_or("GND"));
+                let vd = node_v(x_prev, na) - node_v(x_prev, nk);
+                let (id_fwd, g_fwd) = diode_iv_g(vd, *is_sat, *n_ideal);
+                // Reverse breakdown: C^1-continuous exponential-to-linear Zener model (no Newton limit cycle)
+                let v_rev = -vd;
+                let vt_z = 0.045;
+                let v_lin = vz + 0.12;
+                let (id_rev, g_rev) = if v_rev <= v_lin {
+                    let arg = ((v_rev - vz) / vt_z).clamp(-40.0, 20.0);
+                    let iz = 1e-3 * arg.exp();
+                    (iz, (iz / vt_z).max(1e-12))
+                } else {
+                    let iz0 = 1e-3 * ((v_lin - vz) / vt_z).exp();
+                    let g_lin = (iz0 / vt_z).min(0.20);
+                    (iz0 + (v_rev - v_lin) * g_lin, g_lin)
+                };
+                let id = id_fwd - id_rev;
+                let g = g_fwd + g_rev;
+                let ieq = id - g * vd;
+                stamp_g(a, dim, na, nk, g);
+                stamp_i(rhs, na, nk, ieq);
+            }
+            CompKind::BjtNpn {
+                beta,
+                vbe_on,
+                vce_sat,
+            } => {
+                // pins: 0=Base, 1=Emitter, 2=Collector (Ebers-Moll active/cutoff/saturation linearized)
+                let nb = nets.node(comp.pins.first().map(|s| s.as_str()).unwrap_or(""));
+                let ne = nets.node(comp.pins.get(1).map(|s| s.as_str()).unwrap_or("GND"));
+                let nc = nets.node(comp.pins.get(2).map(|s| s.as_str()).unwrap_or(""));
+                let vbe = node_v(x_prev, nb) - node_v(x_prev, ne);
+                let vce = node_v(x_prev, nc) - node_v(x_prev, ne);
+                let is_be = 1e-12 * (-(vbe_on - 0.65) / 0.026).exp().clamp(0.05, 20.0);
+                let (ib, gpi) = diode_iv_g(vbe, is_be, 1.05);
+                let ib_eq = ib - gpi * vbe;
+                stamp_g(a, dim, nb, ne, gpi);
+                stamp_i(rhs, nb, ne, ib_eq);
+
+                // Collector current Ic = beta * Ib * tanh_clamp(vce / vce_sat)
+                let sat_scale = if vce <= 0.0 {
+                    0.0
+                } else if vce < *vce_sat * 2.0 {
+                    (vce / (*vce_sat * 2.0)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let ic = beta * ib * sat_scale;
+                let gm = (beta * gpi * sat_scale).clamp(0.0, 5.0);
+                let go = if vce < *vce_sat * 2.0 && ib > 1e-9 {
+                    (beta * ib / (*vce_sat * 2.0)).clamp(1e-9, 2.0)
+                } else {
+                    (ic * 0.01).clamp(1e-9, 0.05)
+                };
+                stamp_g(a, dim, nc, ne, go);
+                if nc > 0 && nb > 0 {
+                    a[(nc - 1) * dim + (nb - 1)] += gm;
+                }
+                if nc > 0 && ne > 0 {
+                    a[(nc - 1) * dim + (ne - 1)] -= gm;
+                }
+                if ne > 0 && nb > 0 {
+                    a[(ne - 1) * dim + (nb - 1)] -= gm;
+                }
+                if ne > 0 {
+                    a[(ne - 1) * dim + (ne - 1)] += gm;
+                }
+                let ic_eq = ic - go * vce - gm * vbe;
+                stamp_i(rhs, nc, ne, ic_eq);
+            }
             _ => {}
         }
     }
@@ -936,6 +1014,49 @@ fn accumulate_comp_metrics(
                     }
                 };
                 (ids.abs(), (ids * vds).abs())
+            }
+            CompKind::Zener {
+                vz,
+                is_sat,
+                n_ideal,
+                ..
+            } => {
+                let na = nets.node(comp.pins.first().map(|s| s.as_str()).unwrap_or(""));
+                let nk = nets.node(comp.pins.get(1).map(|s| s.as_str()).unwrap_or("GND"));
+                let vd = node_v(x, na) - node_v(x, nk);
+                let (id_fwd, _) = diode_iv_g(vd, *is_sat, *n_ideal);
+                let v_rev = -vd;
+                let vt_z = 0.045;
+                let v_lin = vz + 0.12;
+                let id_rev = if v_rev <= v_lin {
+                    1e-3 * ((v_rev - vz) / vt_z).clamp(-40.0, 20.0).exp()
+                } else {
+                    let iz0 = 1e-3 * ((v_lin - vz) / vt_z).exp();
+                    let g_lin = (iz0 / vt_z).min(0.20);
+                    iz0 + (v_rev - v_lin) * g_lin
+                };
+                let i = (id_fwd - id_rev).abs();
+                (i, i * vd.abs())
+            }
+            CompKind::BjtNpn {
+                beta,
+                vbe_on,
+                vce_sat,
+            } => {
+                let nb = nets.node(comp.pins.first().map(|s| s.as_str()).unwrap_or(""));
+                let ne = nets.node(comp.pins.get(1).map(|s| s.as_str()).unwrap_or("GND"));
+                let nc = nets.node(comp.pins.get(2).map(|s| s.as_str()).unwrap_or(""));
+                let vbe = node_v(x, nb) - node_v(x, ne);
+                let vce = node_v(x, nc) - node_v(x, ne);
+                let is_be = 1e-12 * (-(vbe_on - 0.65) / 0.026).exp().clamp(0.05, 20.0);
+                let (ib, _) = diode_iv_g(vbe, is_be, 1.05);
+                let sat = if vce <= 0.0 {
+                    0.0
+                } else {
+                    (vce / (*vce_sat * 2.0)).clamp(0.0, 1.0)
+                };
+                let ic = beta * ib * sat;
+                (ic.abs(), (ic * vce.abs() + ib * vbe.abs()).abs())
             }
             _ => (0.0, 0.0),
         };

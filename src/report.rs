@@ -1,5 +1,6 @@
 //! Terminal text and structured JSON formatters for `kirca eval`, `kirca mcp`, and WASM studio.
 
+use crate::drc::ipc2141_microstrip_z0_ohm;
 use crate::dsl::format_eng;
 use crate::json::escape_json;
 use crate::EvalBundle;
@@ -16,13 +17,15 @@ pub fn format_eval_text(b: &EvalBundle) -> String {
         b.spec.mask.as_str(),
         b.elapsed_ms
     );
+    let z0 = ipc2141_microstrip_z0_ohm(b.spec.trace_width_mm, b.spec.layers);
     out.push_str(&format!(
-        "  routing: {} pads, {} trace segs ({:.1} mm), {} vias, {} unrouted\n",
+        "  routing: {} pads, {} trace segs ({:.1} mm), {} vias, {} unrouted, Z0={:.1} ohm (IPC-2141)\n",
         b.routed.pads.len(),
         b.routed.traces.len(),
         b.routed.total_trace_mm,
         b.routed.vias.len(),
-        b.routed.unrouted.len()
+        b.routed.unrouted.len(),
+        z0
     ));
 
     out.push_str("\nSPICE Operating Point & Waveforms:\n");

@@ -120,6 +120,7 @@
     <button id="btn-spice" type="button">Import SPICE .cir</button>
     <button id="btn-dl-png" type="button">PNG</button>
     <button id="btn-dl-s2p" type="button">.s2p</button>
+    <button id="btn-dl-sch" type="button">.kicad_sch</button>
     <button id="btn-dl-kicad" type="button">.kicad_pcb</button>
     <button id="btn-dl-zip" class="primary" type="button">Gerber + BOM .zip</button>
     <a class="btn" href="https://github.com/Uhudsavasindankacanokcu2/kirca" target="_blank" rel="noopener">GitHub</a>
@@ -137,6 +138,7 @@
         <option value="opamp-noninverting-2x">opamp-noninverting-2x (2x Amp)</option>
         <option value="mosfet-lowside-pwm">mosfet-lowside-pwm (SOT-23 Switch)</option>
         <option value="rf-4layer-pi-filter">rf-4layer-pi-filter (4L Planes + Touchstone .s2p)</option>
+        <option value="bjt-zener-regulator">bjt-zener-regulator (5.1V Zener + NPN BJT + Z0)</option>
         <option value="led-overcurrent-bug">led-overcurrent-bug (Thermal DRC Demo)</option>
       </select>
       <button id="btn-run" class="primary" type="button" title="Ctrl/Cmd + Enter">Run</button>
@@ -340,6 +342,11 @@ C1 VOUT 0 100n
     if (!wasm) return;
     const res = wasmCall(wasm.kirca_wasm_touchstone_s2p, editor.value);
     if (res.rc === 0) downloadBytes(res.out, "text/plain", "kirca-rf.s2p");
+  });
+  document.getElementById("btn-dl-sch").addEventListener("click", () => {
+    if (!wasm) return;
+    const res = wasmCall(wasm.kirca_wasm_kicad_sch, editor.value);
+    if (res.rc === 0) downloadBytes(res.out, "text/plain", "kirca-board.kicad_sch");
   });
   document.getElementById("btn-dl-kicad").addEventListener("click", () => {
     if (!wasm) return;

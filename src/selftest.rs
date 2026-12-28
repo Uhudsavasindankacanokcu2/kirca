@@ -1,11 +1,11 @@
 //! 28 built-in deterministic physics, SPICE accuracy, 2-layer A* routing, IPC-2221 DRC,
 //! PNG/SVG/KiCad/Gerber ZIP integrity, and MCP verification tests + full-pipeline benchmark.
 
-use crate::drc::ipc2221_trace_ampacity_a;
+use crate::drc::{ipc2141_microstrip_z0_ohm, ipc2221_trace_ampacity_a};
 use crate::dsl::{import_spice_cir, parse_eng_value};
 use crate::eval_source;
 use crate::export::{
-    export_gerber_zip, export_kicad_pcb, export_spice_cir, export_touchstone_s2p,
+    export_gerber_zip, export_kicad_pcb, export_kicad_sch, export_spice_cir, export_touchstone_s2p,
     render_blueprint_svg,
 };
 use crate::render_png::{render_studio_png, RenderView};
@@ -65,7 +65,7 @@ pub fn run_selftest() -> Result<usize, String> {
             "22_inline_assert_pass_and_fail_diagnostics",
             t22_assert_contracts,
         ),
-        ("23_all_7_reference_templates_verified", t23_templates),
+        ("23_all_8_reference_templates_verified", t23_templates),
         ("24_png_studio_quad_and_single_views_valid", t24_png_valid),
         ("25_svg_blueprint_and_spice_cir_export", t25_svg_cir),
         ("26_kicad8_sexpr_pcb_export", t26_kicad),
@@ -78,6 +78,10 @@ pub fn run_selftest() -> Result<usize, String> {
         ("30_4layer_gerber_and_kicad_zones", t30_4layer_exports),
         ("31_spice_subckt_macro_expansion", t31_spice_subckt),
         ("32_touchstone_s2p_export", t32_touchstone_s2p),
+        ("33_45deg_mitered_pcb_routing", t33_45deg_mitered_routing),
+        ("34_ipc2141_microstrip_z0_impedance", t34_ipc2141_z0),
+        ("35_zener_and_bjt_series_regulator", t35_zener_bjt),
+        ("36_kicad8_schematic_export", t36_kicad_sch),
     ];
 
     for (name, f) in &cases {
@@ -353,7 +357,7 @@ fn t22_assert_contracts() -> Result<(), String> {
 }
 
 fn t23_templates() -> Result<(), String> {
-    check(all_templates().len() == 7, "expected 7 built-in templates")?;
+    check(all_templates().len() == 8, "expected 8 built-in templates")?;
     for t in all_templates() {
         let b = eval_source(t.spec)?;
         if t.id == "led-overcurrent-bug" {
@@ -514,6 +518,55 @@ fn t32_touchstone_s2p() -> Result<(), String> {
                 .count()
                 >= 50,
         "Touchstone .s2p header or frequency rows invalid",
+    )
+}
+
+fn t33_45deg_mitered_routing() -> Result<(), String> {
+    let b = eval_source(find_template("usb-ldo-3v3").unwrap().spec)?;
+    let has_diag = b.routed.traces.iter().any(|seg| {
+        let dx = (seg.x2 - seg.x1).abs();
+        let dy = (seg.y2 - seg.y1).abs();
+        dx > 0.05 && dy > 0.05 && (dx - dy).abs() <= 0.15
+    });
+    check(
+        has_diag && b.routed.unrouted.is_empty(),
+        "expected 45-degree chamfered corner segments with zero unrouted nets",
+    )
+}
+
+fn t34_ipc2141_z0() -> Result<(), String> {
+    // 4-layer microstrip (0.25mm trace over 0.20mm FR-4 Er=4.4) is ~64 ohm; 2-layer (1.5mm) is ~128 ohm
+    let z4 = ipc2141_microstrip_z0_ohm(0.25, 4);
+    let z2 = ipc2141_microstrip_z0_ohm(0.35, 2);
+    check(
+        (50.0..=80.0).contains(&z4) && (90.0..=150.0).contains(&z2) && z2 > z4,
+        &format!("IPC-2141 microstrip Z0 out of range: 4L={z4:.1}, 2L={z2:.1}"),
+    )
+}
+
+fn t35_zener_bjt() -> Result<(), String> {
+    let b = eval_source(find_template("bjt-zener-regulator").unwrap().spec)?;
+    let vref = b.sim.dc_nodes.get("VREF").copied().unwrap_or(0.0);
+    let vout = b.sim.dc_nodes.get("VOUT").copied().unwrap_or(0.0);
+    check(
+        b.passed() && (4.95..=5.35).contains(&vref) && (4.10..=4.75).contains(&vout),
+        &format!(
+            "bjt-zener-regulator failed: passed={} VREF={vref:.3}V VOUT={vout:.3}V",
+            b.passed()
+        ),
+    )
+}
+
+fn t36_kicad_sch() -> Result<(), String> {
+    let b = eval_source(find_template("bjt-zener-regulator").unwrap().spec)?;
+    let sch = export_kicad_sch(&b);
+    check(
+        sch.contains("(kicad_sch")
+            && sch.contains("(version 20231120)")
+            && sch.contains("Device:D_Zener")
+            && sch.contains("Device:Q_NPN_BEC")
+            && sch.contains("(global_label \"VOUT\""),
+        "KiCad 8 .kicad_sch missing expected symbols or global_label",
     )
 }
 

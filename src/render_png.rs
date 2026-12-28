@@ -2,6 +2,7 @@
 //! Renders photorealistic top-down PCB, 2.5D isometric board, Tektronix-style SPICE
 //! oscilloscope/Bode plots, and copper/IPC-2221 thermal X-Ray panels with zero GPU.
 
+use crate::drc::ipc2141_microstrip_z0_ohm;
 use crate::dsl::{format_eng, CompKind, Package, SolderMask};
 use crate::export::crc32;
 use crate::EvalBundle;
@@ -243,23 +244,70 @@ impl Canvas {
 
     fn draw_text(&mut self, x: i32, y: i32, text: &str, col: (u8, u8, u8), scale: i32) {
         let mut cx = x;
+        let sc = scale.max(1);
         for ch in text.chars() {
-            let glyph = glyph_5x7(ch);
+            let glyph = glyph_5x8(ch);
             for (row, &bits) in glyph.iter().enumerate() {
                 for col_i in 0..5 {
                     if ((bits >> (4 - col_i)) & 1) != 0 {
-                        self.fill_rect(
-                            cx + col_i * scale,
-                            y + (row as i32) * scale,
-                            scale,
-                            scale,
-                            col,
-                            1.0,
-                        );
+                        let px = cx + col_i * sc;
+                        let py = y + (row as i32) * sc;
+                        if sc == 1 {
+                            self.blend_px(px, py, col, 0.98);
+                            // Subtle horizontal sub-pixel smoothing on diagonal strokes
+                            let left = col_i > 0 && ((bits >> (5 - col_i)) & 1) != 0;
+                            let right = col_i < 4 && ((bits >> (3 - col_i)) & 1) != 0;
+                            if !left && row > 0 && ((glyph[row - 1] >> (4 - col_i)) & 1) == 0 {
+                                self.blend_px(px - 1, py, col, 0.16);
+                            }
+                            if !right && row + 1 < 8 && ((glyph[row + 1] >> (4 - col_i)) & 1) == 0 {
+                                self.blend_px(px + 1, py, col, 0.16);
+                            }
+                        } else {
+                            self.fill_rect(px, py, sc, sc, col, 0.98);
+                        }
                     }
                 }
             }
-            cx += 6 * scale;
+            cx += 6 * sc;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_dashed_segment(
+        &mut self,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        radius: f32,
+        col: (u8, u8, u8),
+        alpha: f32,
+        dash: f32,
+        gap: f32,
+    ) {
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let total = dx.hypot(dy);
+        if total < 0.5 {
+            return;
+        }
+        let ux = dx / total;
+        let uy = dy / total;
+        let mut d = 0.0f32;
+        while d < total {
+            let d_end = (d + dash).min(total);
+            self.draw_aa_segment(
+                x1 + ux * d,
+                y1 + uy * d,
+                x1 + ux * d_end,
+                y1 + uy * d_end,
+                radius,
+                col,
+                alpha,
+                false,
+            );
+            d += dash + gap;
         }
     }
 
@@ -359,24 +407,26 @@ pub fn render_studio_png(b: &EvalBundle, view: RenderView) -> Vec<u8> {
             // Top global header bar
             c.fill_rect(0, 0, 1200, 42, (16, 22, 30), 1.0);
             c.fill_rect(0, 41, 1200, 1, (34, 48, 66), 1.0);
+            let z0 = ipc2141_microstrip_z0_ohm(b.spec.trace_width_mm, b.spec.layers);
             let title = format!(
-                "KIRCA 1.0  |  {}  |  {:.0}X{:.0}MM {}L {}  |  {} SEGS  {} VIAS",
-                b.spec.name.to_ascii_uppercase(),
+                "kirca 2.0  |  {}  |  {:.0}x{:.0}mm {}L {}  |  Z0={:.0} ohm  |  {} segs {} vias",
+                b.spec.name,
                 b.spec.width_mm,
                 b.spec.height_mm,
                 b.spec.layers,
-                b.spec.mask.as_str().to_ascii_uppercase(),
+                b.spec.mask.as_str(),
+                z0,
                 b.routed.traces.len(),
                 b.routed.vias.len()
             );
-            c.draw_text(18, 15, &title, (230, 237, 243), 2);
+            c.draw_text(18, 16, &title, (232, 240, 248), 1);
             let (badge_txt, badge_bg) = if b.passed() {
-                ("VERIFIED PASS", (28, 126, 62))
+                ("VERIFIED PASS", (26, 134, 68))
             } else {
-                ("CONTRACT FAIL", (184, 42, 46))
+                ("CONTRACT FAIL", (192, 46, 52))
             };
-            c.fill_rounded_rect(1015.0, 8.0, 168.0, 26.0, 4.0, badge_bg, 1.0);
-            c.draw_text(1024, 14, badge_txt, (255, 255, 255), 2);
+            c.fill_rounded_rect(1042.0, 9.0, 140.0, 24.0, 12.0, badge_bg, 1.0);
+            c.draw_text(1073, 17, badge_txt, (255, 255, 255), 1);
 
             draw_panel_top_pcb(&mut c, b, 14, 54, 580, 372);
             draw_panel_iso_pcb(&mut c, b, 606, 54, 580, 372);
@@ -429,7 +479,7 @@ fn draw_panel_top_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
         y,
         w,
         h,
-        "TOP PCB  |  PHOTOREALISTIC SOLDER MASK + ENIG PADS",
+        "Top PCB  |  45-deg Mitered Copper + ENIG Pads + Metallic Leads",
     );
     let (base_col, fcu_col, bcu_col, edge_col) = mask_palette(b.spec.mask);
 
@@ -443,18 +493,23 @@ fn draw_panel_top_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
     let ox = x as f32 + (w as f32 - bw) * 0.5;
     let oy = y as f32 + 28.0 + (h as f32 - 34.0 - bh) * 0.5;
 
-    // Soft board drop shadow
-    c.fill_rounded_rect(ox + 6.0, oy + 7.0, bw, bh, 6.0, (4, 6, 9), 0.72);
-    // FR-4 edge rim + solder mask substrate
-    c.fill_rounded_rect(ox - 1.5, oy - 1.5, bw + 3.0, bh + 3.0, 6.5, edge_col, 0.85);
+    // Multi-pass soft board drop shadow + 45-deg beveled FR-4 rim + solder mask substrate
+    c.fill_rounded_rect(ox + 9.0, oy + 10.0, bw, bh, 8.0, (2, 4, 7), 0.36);
+    c.fill_rounded_rect(ox + 5.0, oy + 6.0, bw, bh, 7.0, (3, 5, 9), 0.62);
+    c.fill_rounded_rect(ox - 1.8, oy - 1.8, bw + 3.6, bh + 3.6, 6.5, edge_col, 0.90);
     c.fill_rounded_rect(ox, oy, bw, bh, 5.5, base_col, 1.0);
 
-    // Subtle fiberglass copper-pour micro-texture lines
-    let step = (scale * 2.0).max(8.0) as i32;
+    // Subtle FR-4 woven fiberglass cross-hatch texture
+    let step = (scale * 1.8).max(7.0) as i32;
     let mut gx = ox as i32 + 4;
     while gx < (ox + bw) as i32 - 4 {
-        c.fill_rect(gx, oy as i32 + 2, 1, bh as i32 - 4, (255, 255, 255), 0.03);
+        c.fill_rect(gx, oy as i32 + 2, 1, bh as i32 - 4, (255, 255, 255), 0.025);
         gx += step;
+    }
+    let mut gy = oy as i32 + 4;
+    while gy < (oy + bh) as i32 - 4 {
+        c.fill_rect(ox as i32 + 2, gy, bw as i32 - 4, 1, (255, 255, 255), 0.02);
+        gy += step;
     }
 
     // Mounting corner alignment fiducials
@@ -483,28 +538,39 @@ fn draw_panel_top_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
             );
         }
     }
-    // F.Cu top traces (brighter copper relief under solder mask)
+    // F.Cu top traces (brighter embossed copper relief under solder mask + subtle specular ridge)
     for t in &b.routed.traces {
         if t.layer == 0 {
+            let x1 = ox + t.x1 as f32 * scale;
+            let y1 = oy + t.y1 as f32 * scale;
+            let x2 = ox + t.x2 as f32 * scale;
+            let y2 = oy + t.y2 as f32 * scale;
+            let rad = ((t.width_mm as f32 * scale) * 0.55).max(1.6);
+            c.draw_aa_segment(x1, y1, x2, y2, rad, fcu_col, 0.98, false);
             c.draw_aa_segment(
-                ox + t.x1 as f32 * scale,
-                oy + t.y1 as f32 * scale,
-                ox + t.x2 as f32 * scale,
-                oy + t.y2 as f32 * scale,
-                ((t.width_mm as f32 * scale) * 0.55).max(1.6),
-                fcu_col,
-                0.98,
+                x1,
+                y1 - 0.5,
+                x2,
+                y2 - 0.5,
+                (rad * 0.42).max(0.6),
+                (
+                    fcu_col.0.saturating_add(36),
+                    fcu_col.1.saturating_add(36),
+                    fcu_col.2.saturating_add(36),
+                ),
+                0.42,
                 false,
             );
         }
     }
 
-    // Plated vias
-    for v in &b.routed.vias {
+    // Plated vias (copper annular ring + ENIG gold rim + centered dark drilled hole)
+    for v in b.routed.vias.iter().chain(b.routed.stitching_vias.iter()) {
         let vx = ox + v.x_mm as f32 * scale;
         let vy = oy + v.y_mm as f32 * scale;
-        c.draw_aa_circle(vx, vy, (0.34 * scale).max(2.6), (222, 184, 78), 1.0);
-        c.draw_aa_circle(vx, vy, (0.16 * scale).max(1.2), (10, 14, 18), 1.0);
+        c.draw_aa_circle(vx, vy, (0.38 * scale).max(2.9), (188, 146, 54), 0.95);
+        c.draw_aa_circle(vx, vy, (0.31 * scale).max(2.3), (234, 198, 92), 1.0);
+        c.draw_aa_circle(vx, vy, (0.16 * scale).max(1.2), (8, 11, 15), 1.0);
     }
 
     // Gold ENIG Pads
@@ -696,9 +762,59 @@ fn draw_panel_top_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
                     );
                 }
             }
+            CompKind::Zener { .. } | CompKind::Diode { .. } => {
+                // Silver gull-wing end caps + black molded diode body + crisp silver cathode band
+                c.fill_rounded_rect(
+                    cx - cw * 0.5,
+                    cy - ch * 0.5,
+                    cw,
+                    ch,
+                    1.6,
+                    (204, 212, 222),
+                    1.0,
+                );
+                c.fill_rounded_rect(
+                    cx - cw * 0.36,
+                    cy - ch * 0.46,
+                    cw * 0.72,
+                    ch * 0.92,
+                    1.2,
+                    (24, 28, 34),
+                    1.0,
+                );
+                // Cathode polarity bar on right side
+                c.fill_rect(
+                    (cx + cw * 0.16) as i32,
+                    (cy - ch * 0.44) as i32,
+                    (cw * 0.14).max(2.0) as i32,
+                    (ch * 0.88).max(2.0) as i32,
+                    (226, 232, 240),
+                    0.95,
+                );
+            }
             _ => {
-                // Epoxy IC / LDO / MOSFET / Diode
-                c.fill_rounded_rect(cx - cw * 0.5, cy - ch * 0.5, cw, ch, 2.2, (30, 34, 42), 1.0);
+                // Draw metallic silver gull-wing leads connecting package body to each SMD pad
+                let rad_rot = (comp.rot_deg as f32).to_radians();
+                let (sr, cr) = rad_rot.sin_cos();
+                for pad in &geom.pads {
+                    let rx = pad.dx as f32 * cr - pad.dy as f32 * sr;
+                    let ry = pad.dx as f32 * sr + pad.dy as f32 * cr;
+                    let lx = cx + rx * scale;
+                    let ly = cy + ry * scale;
+                    c.draw_aa_segment(
+                        cx,
+                        cy,
+                        lx,
+                        ly,
+                        (0.28 * scale).max(1.5),
+                        (192, 202, 214),
+                        0.96,
+                        false,
+                    );
+                    c.draw_aa_circle(lx, ly, (0.24 * scale).max(1.4), (228, 236, 244), 0.85);
+                }
+                // Molded epoxy IC / LDO / BJT / MOSFET body
+                c.fill_rounded_rect(cx - cw * 0.5, cy - ch * 0.5, cw, ch, 2.2, (28, 32, 40), 1.0);
                 c.fill_rounded_rect(
                     cx - cw * 0.44,
                     cy - ch * 0.44,
@@ -708,21 +824,15 @@ fn draw_panel_top_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
                     (40, 46, 56),
                     1.0,
                 );
-                // Pin-1 laser mark
-                c.draw_aa_circle(cx - cw * 0.32, cy - ch * 0.32, 2.2, (190, 200, 212), 0.9);
+                // Pin-1 laser-etched orientation dot
+                c.draw_aa_circle(cx - cw * 0.30, cy - ch * 0.30, 2.2, (212, 222, 234), 0.92);
             }
         }
 
         // Crisp white silkscreen designator above component
         let label_x = (cx - (comp.id.len() as f32 * 3.0)) as i32;
         let label_y = (cy - ch * 0.5 - 10.0) as i32;
-        c.draw_text(
-            label_x,
-            label_y,
-            &comp.id.to_ascii_uppercase(),
-            (238, 244, 250),
-            1,
-        );
+        c.draw_text(label_x, label_y, &comp.id, (238, 244, 250), 1);
     }
 }
 
@@ -733,7 +843,7 @@ fn draw_panel_iso_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
         y,
         w,
         h,
-        "2.5D ISOMETRIC VIEW  |  EXTRUDED FR-4 + LIVE LED EMISSION",
+        "2.5D Isometric View  |  Extruded FR-4 + Live LED Emission",
     );
     let (base_col, fcu_col, _, edge_col) = mask_palette(b.spec.mask);
 
@@ -901,9 +1011,9 @@ fn draw_panel_iso_pcb(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h:
 fn draw_panel_scope(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h: i32) {
     let has_ac = b.sim.ac.is_some();
     let title = if has_ac {
-        "SPICE AC BODE ANALYZER  |  MAGNITUDE (DB) & -3DB CUTOFF"
+        "SPICE AC Bode Analyzer  |  Magnitude (dB), Phase (deg) & -3 dB Cutoff"
     } else {
-        "SPICE DIGITAL OSCILLOSCOPE  |  TRANSIENT & DC OPERATING POINT"
+        "SPICE Digital Oscilloscope  |  Transient & DC Operating Point"
     };
     draw_panel_frame(c, x, y, w, h, title);
 
@@ -935,14 +1045,21 @@ fn draw_panel_scope(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h: i
 
     if let Some(ac) = &b.sim.ac {
         let mut plotted = Vec::new();
+        let min_db = -40.0f64;
+        let max_db = 10.0f64;
+        let mut primary_fc: Option<(f64, String)> = None;
+
         for (idx, (net, mags)) in ac.mag_db.iter().enumerate() {
             if mags.len() < 2 {
                 continue;
             }
             let col = palette[idx % palette.len()];
             plotted.push((net.clone(), col));
-            let min_db = -40.0f64;
-            let max_db = 10.0f64;
+            if primary_fc.is_none() {
+                if let Some(&fc) = ac.cutoff_hz.get(net) {
+                    primary_fc = Some((fc, net.clone()));
+                }
+            }
             for i in 1..mags.len() {
                 let x1 = gx as f32 + ((i - 1) as f32 / (mags.len() - 1) as f32) * gw as f32;
                 let x2 = gx as f32 + (i as f32 / (mags.len() - 1) as f32) * gw as f32;
@@ -956,9 +1073,60 @@ fn draw_panel_scope(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h: i
                         * gh as f32;
                 c.draw_aa_segment(x1, y1, x2, y2, 1.5, col, 1.0, true);
             }
+            // Overlay dashed phase curve (0 deg at top -> -180 deg at bottom) for primary output net
+            if let Some(phases) = ac.phase_deg.get(net) {
+                if phases.len() == mags.len() && (net == "VOUT" || idx == 0) {
+                    let ph_col = (255, 186, 68);
+                    for i in 1..phases.len() {
+                        let x1 =
+                            gx as f32 + ((i - 1) as f32 / (phases.len() - 1) as f32) * gw as f32;
+                        let x2 = gx as f32 + (i as f32 / (phases.len() - 1) as f32) * gw as f32;
+                        let p1 = phases[i - 1].clamp(-180.0, 0.0);
+                        let p2 = phases[i].clamp(-180.0, 0.0);
+                        let y1 = gy as f32 + ((-p1 / 180.0) as f32) * gh as f32;
+                        let y2 = gy as f32 + ((-p2 / 180.0) as f32) * gh as f32;
+                        if i % 2 == 1 {
+                            c.draw_aa_segment(x1, y1, x2, y2, 1.05, ph_col, 0.82, false);
+                        }
+                    }
+                }
+            }
         }
-        c.draw_text(x + 8, gy + 2, "+10DB", (110, 138, 166), 1);
-        c.draw_text(x + 8, gy + gh - 10, "-40DB", (110, 138, 166), 1);
+
+        // Draw vertical -3 dB cutoff crosshair & callout pill
+        if let Some((fc, _)) = primary_fc {
+            if let (Some(&f0), Some(&f1)) = (ac.freqs_hz.first(), ac.freqs_hz.last()) {
+                if f0 > 0.0 && f1 > f0 && fc >= f0 && fc <= f1 {
+                    let frac = ((fc / f0).log10() / (f1 / f0).log10()).clamp(0.0, 1.0) as f32;
+                    let cx_line = gx as f32 + frac * gw as f32;
+                    let y_m3 = gy as f32
+                        + (1.0 - ((-3.0 - min_db) / (max_db - min_db)) as f32) * gh as f32;
+                    c.draw_dashed_segment(
+                        cx_line,
+                        gy as f32 + 2.0,
+                        cx_line,
+                        (gy + gh - 2) as f32,
+                        0.8,
+                        (255, 114, 152),
+                        0.75,
+                        4.0,
+                        3.0,
+                    );
+                    c.draw_aa_circle(cx_line, y_m3, 3.6, (255, 114, 152), 1.0);
+                    let fc_txt = format!("-3dB {}", format_eng(fc, "Hz"));
+                    let pill_w = (fc_txt.len() as f32 * 6.0 + 10.0).min(130.0);
+                    let px = (cx_line + 6.0).min((gx + gw) as f32 - pill_w - 4.0);
+                    let py = (y_m3 - 18.0).max(gy as f32 + 4.0);
+                    c.fill_rounded_rect(px, py, pill_w, 15.0, 3.0, (32, 18, 28), 0.92);
+                    c.draw_text(px as i32 + 5, py as i32 + 4, &fc_txt, (255, 158, 186), 1);
+                }
+            }
+        }
+
+        c.draw_text(x + 6, gy + 2, "+10dB", (118, 152, 184), 1);
+        c.draw_text(x + 6, gy + gh - 10, "-40dB", (118, 152, 184), 1);
+        c.draw_text(gx + gw - 30, gy + 2, "0deg", (236, 178, 72), 1);
+        c.draw_text(gx + gw - 38, gy + gh - 10, "-180d", (236, 178, 72), 1);
 
         // Legend + -3 dB cutoff readout
         let mut lx = gx + 4;
@@ -967,10 +1135,10 @@ fn draw_panel_scope(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: i32, h: i
             let fc = ac
                 .cutoff_hz
                 .get(net)
-                .map(|f| format!("{} FC={:.0}HZ", net.to_ascii_uppercase(), f))
-                .unwrap_or_else(|| net.to_ascii_uppercase());
-            c.draw_text(lx + 14, gy + gh + 14, &fc, (210, 224, 238), 1);
-            lx += 135;
+                .map(|f| format!("{} fc={}", net, format_eng(*f, "Hz")))
+                .unwrap_or_else(|| net.clone());
+            c.draw_text(lx + 14, gy + gh + 14, &fc, (214, 228, 242), 1);
+            lx += 142;
         }
     } else if let Some(tr) = &b.sim.tran {
         // Compute global Y scale across plotted nets
@@ -1069,7 +1237,7 @@ fn draw_panel_xray_scorecard(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: 
         y,
         w,
         h,
-        "COPPER + IPC-2221 THERMAL X-RAY  |  HARDWARE CONTRACTS",
+        "Copper + IPC-2221 Thermal X-Ray  |  Hardware Contracts",
     );
 
     // Upper half: F.Cu (red) / B.Cu (blue) copper & thermal X-Ray
@@ -1144,11 +1312,13 @@ fn draw_panel_xray_scorecard(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: 
     // Lower half: Contract & DRC Scorecard
     let mut sy = y + 32 + map_h + 6;
     c.fill_rect(x + 12, sy - 6, w - 24, 1, (35, 48, 66), 1.0);
+    let z0 = ipc2141_microstrip_z0_ohm(b.spec.trace_width_mm, b.spec.layers);
     let summary = format!(
-        "DRC={}  UNROUTED={}  TRACE={:.1}MM  PEAK_I={}",
+        "DRC={}  Unrouted={}  Trace={:.1}mm  Z0={:.0} ohm  PeakI={}",
         b.drc.len(),
         b.routed.unrouted.len(),
         b.routed.total_trace_mm,
+        z0,
         format_eng(
             b.sim
                 .net_peak_current
@@ -1157,9 +1327,8 @@ fn draw_panel_xray_scorecard(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: 
                 .fold(0.0f64, f64::max),
             "A"
         )
-        .to_ascii_uppercase()
     );
-    c.draw_text(x + 16, sy + 2, &summary, (148, 190, 232), 1);
+    c.draw_text(x + 16, sy + 2, &summary, (152, 196, 238), 1);
     sy += 20;
 
     for ct in b.contracts.iter().take(5) {
@@ -1170,18 +1339,104 @@ fn draw_panel_xray_scorecard(c: &mut Canvas, b: &EvalBundle, x: i32, y: i32, w: 
         };
         c.fill_rounded_rect((x + 14) as f32, (sy - 2) as f32, 34.0, 12.0, 2.0, col, 0.22);
         c.draw_text(x + 18, sy, tag, col, 1);
-        let msg: String = ct.message.to_ascii_uppercase().chars().take(68).collect();
-        c.draw_text(x + 56, sy, &msg, (216, 226, 236), 1);
+        let msg: String = ct.message.chars().take(68).collect();
+        c.draw_text(x + 56, sy, &msg, (218, 228, 238), 1);
         sy += 18;
     }
     if !b.drc.is_empty() && sy < y + h - 14 {
         let first = &b.drc[0];
         let dtxt: String = format!("{} {}", first.rule_id, first.target)
-            .to_ascii_uppercase()
             .chars()
             .take(68)
             .collect();
         c.draw_text(x + 16, sy, &dtxt, (255, 118, 92), 1);
+    }
+}
+
+fn glyph_5x8(ch: char) -> [u8; 8] {
+    match ch {
+        'a' => [
+            0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111, 0b00000,
+        ],
+        'b' => [
+            0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110, 0b00000,
+        ],
+        'c' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b10000, 0b10001, 0b01110, 0b00000,
+        ],
+        'd' => [
+            0b00001, 0b00001, 0b01111, 0b10001, 0b10001, 0b10001, 0b01111, 0b00000,
+        ],
+        'e' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110, 0b00000,
+        ],
+        'f' => [
+            0b00110, 0b01001, 0b01000, 0b11100, 0b01000, 0b01000, 0b01000, 0b00000,
+        ],
+        'g' => [
+            0b00000, 0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110,
+        ],
+        'h' => [
+            0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b00000,
+        ],
+        'i' => [
+            0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110, 0b00000,
+        ],
+        'j' => [
+            0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
+        'k' => [
+            0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b00000,
+        ],
+        'l' => [
+            0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110, 0b00000,
+        ],
+        'm' => [
+            0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10101, 0b10001, 0b00000,
+        ],
+        'n' => [
+            0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b00000,
+        ],
+        'o' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110, 0b00000,
+        ],
+        'p' => [
+            0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000,
+        ],
+        'q' => [
+            0b00000, 0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001,
+        ],
+        'r' => [
+            0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000, 0b00000,
+        ],
+        's' => [
+            0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110, 0b00000,
+        ],
+        't' => [
+            0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110, 0b00000,
+        ],
+        'u' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101, 0b00000,
+        ],
+        'v' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100, 0b00000,
+        ],
+        'w' => [
+            0b00000, 0b00000, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010, 0b00000,
+        ],
+        'x' => [
+            0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b00000,
+        ],
+        'y' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b10001, 0b01110,
+        ],
+        'z' => [
+            0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111, 0b00000,
+        ],
+        other => {
+            let g = glyph_5x7(other);
+            [g[0], g[1], g[2], g[3], g[4], g[5], g[6], 0]
+        }
     }
 }
 
