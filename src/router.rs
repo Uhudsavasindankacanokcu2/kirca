@@ -50,10 +50,23 @@ pub struct Airwire {
 }
 
 #[derive(Debug, Clone)]
+pub struct PlaneZone {
+    pub layer_name: String,
+    pub net: String,
+    pub x1_mm: f64,
+    pub y1_mm: f64,
+    pub x2_mm: f64,
+    pub y2_mm: f64,
+    pub thermal_relief_spokes: usize,
+}
+
+#[derive(Debug, Clone)]
 pub struct RoutedBoard {
     pub pads: Vec<PlacedPad>,
     pub traces: Vec<TraceSeg>,
     pub vias: Vec<Via>,
+    pub stitching_vias: Vec<Via>,
+    pub planes: Vec<PlaneZone>,
     pub unrouted: Vec<Airwire>,
     pub total_trace_mm: f64,
 }
@@ -143,13 +156,74 @@ pub fn route_board(spec: &BoardSpec) -> RoutedBoard {
         .map(|s| ((s.x2 - s.x1).powi(2) + (s.y2 - s.y1).powi(2)).sqrt())
         .sum();
 
+    let (planes, stitching_vias) = if spec.layers >= 4 {
+        build_inner_planes(spec, &pads)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
     RoutedBoard {
         pads,
         traces,
         vias,
+        stitching_vias,
+        planes,
         unrouted,
         total_trace_mm,
     }
+}
+
+fn build_inner_planes(spec: &BoardSpec, pads: &[PlacedPad]) -> (Vec<PlaneZone>, Vec<Via>) {
+    let inset = 0.50;
+    let x1 = inset;
+    let y1 = inset;
+    let x2 = (spec.width_mm - inset).max(inset + 1.0);
+    let y2 = (spec.height_mm - inset).max(inset + 1.0);
+
+    let pwr_candidates = ["V3V3", "VCC", "VBUS", "VDD", "V5V", "VIN"];
+    let pwr_net = pwr_candidates
+        .iter()
+        .find(|&&cand| pads.iter().any(|p| p.net == cand))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "PWR".to_string());
+
+    let th_count = pads.iter().filter(|p| p.drill_mm > 0.0).count();
+    let planes = vec![
+        PlaneZone {
+            layer_name: "In1.Cu".to_string(),
+            net: "GND".to_string(),
+            x1_mm: x1,
+            y1_mm: y1,
+            x2_mm: x2,
+            y2_mm: y2,
+            thermal_relief_spokes: th_count.max(1) * 4,
+        },
+        PlaneZone {
+            layer_name: "In2.Cu".to_string(),
+            net: pwr_net.clone(),
+            x1_mm: x1,
+            y1_mm: y1,
+            x2_mm: x2,
+            y2_mm: y2,
+            thermal_relief_spokes: th_count.max(1) * 4,
+        },
+    ];
+
+    let mut stitch = Vec::new();
+    for p in pads {
+        if p.drill_mm == 0.0 && (p.net == "GND" || p.net == pwr_net) {
+            let vx = (p.x_mm + 0.75).clamp(1.2, spec.width_mm - 1.2);
+            let vy = (p.y_mm + 0.75).clamp(1.2, spec.height_mm - 1.2);
+            stitch.push(Via {
+                net: p.net.clone(),
+                x_mm: vx,
+                y_mm: vy,
+                size_mm: 0.55,
+                drill_mm: 0.25,
+            });
+        }
+    }
+    (planes, stitch)
 }
 
 fn run_routing_pass(

@@ -4,7 +4,10 @@
 use crate::drc::ipc2221_trace_ampacity_a;
 use crate::dsl::{import_spice_cir, parse_eng_value};
 use crate::eval_source;
-use crate::export::{export_gerber_zip, export_kicad_pcb, export_spice_cir, render_blueprint_svg};
+use crate::export::{
+    export_gerber_zip, export_kicad_pcb, export_spice_cir, export_touchstone_s2p,
+    render_blueprint_svg,
+};
 use crate::render_png::{render_studio_png, RenderView};
 use crate::report::{format_eval_json, format_eval_text};
 use crate::templates::{all_templates, find_template};
@@ -62,7 +65,7 @@ pub fn run_selftest() -> Result<usize, String> {
             "22_inline_assert_pass_and_fail_diagnostics",
             t22_assert_contracts,
         ),
-        ("23_all_6_reference_templates_verified", t23_templates),
+        ("23_all_7_reference_templates_verified", t23_templates),
         ("24_png_studio_quad_and_single_views_valid", t24_png_valid),
         ("25_svg_blueprint_and_spice_cir_export", t25_svg_cir),
         ("26_kicad8_sexpr_pcb_export", t26_kicad),
@@ -71,6 +74,10 @@ pub fn run_selftest() -> Result<usize, String> {
             "28_json_text_reports_and_mcp_roundtrip",
             t28_reports_and_mcp,
         ),
+        ("29_4layer_planes_and_stitching_vias", t29_4layer_planes),
+        ("30_4layer_gerber_and_kicad_zones", t30_4layer_exports),
+        ("31_spice_subckt_macro_expansion", t31_spice_subckt),
+        ("32_touchstone_s2p_export", t32_touchstone_s2p),
     ];
 
     for (name, f) in &cases {
@@ -346,7 +353,7 @@ fn t22_assert_contracts() -> Result<(), String> {
 }
 
 fn t23_templates() -> Result<(), String> {
-    check(all_templates().len() == 6, "expected 6 built-in templates")?;
+    check(all_templates().len() == 7, "expected 7 built-in templates")?;
     for t in all_templates() {
         let b = eval_source(t.spec)?;
         if t.id == "led-overcurrent-bug" {
@@ -447,6 +454,67 @@ fn t28_reports_and_mcp() -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+fn t29_4layer_planes() -> Result<(), String> {
+    let b = eval_source(find_template("rf-4layer-pi-filter").unwrap().spec)?;
+    check(
+        b.passed()
+            && b.spec.layers == 4
+            && b.routed.planes.len() == 2
+            && b.routed.planes[0].layer_name == "In1.Cu"
+            && b.routed.planes[1].layer_name == "In2.Cu"
+            && !b.routed.stitching_vias.is_empty(),
+        "4-layer stackup must emit In1.Cu/In2.Cu planes and stitching vias",
+    )
+}
+
+fn t30_4layer_exports() -> Result<(), String> {
+    let b = eval_source(find_template("rf-4layer-pi-filter").unwrap().spec)?;
+    let pcb = export_kicad_pcb(&b);
+    let zip = export_gerber_zip(&b);
+    let zip_lossy = String::from_utf8_lossy(&zip);
+    check(
+        pcb.contains("(1 \"In1.Cu\" power)")
+            && pcb.contains("(2 \"In2.Cu\" power)")
+            && pcb.contains("(zone (net ")
+            && zip_lossy.contains("In1_Cu.gbr")
+            && zip_lossy.contains("In2_Cu.gbr")
+            && zip_lossy.contains("G36*"),
+        "4-layer KiCad zones and In1_Cu/In2_Cu Gerber pours missing",
+    )
+}
+
+fn t31_spice_subckt() -> Result<(), String> {
+    let cir = r#"* Subckt RC Divider
+.subckt rc_stage IN OUT
+R1 IN OUT 1k
+C1 OUT 0 100n
+.ends
+V1 VIN 0 DC 0 AC 1
+X1 VIN VOUT rc_stage
+.ac dec 20 10 1Meg
+.end
+"#;
+    let kirc = import_spice_cir(cir)?;
+    let b = eval_source(&kirc)?;
+    let ac = b.sim.ac.as_ref().ok_or("missing ac sweep after subckt")?;
+    let fc = ac.cutoff_hz.get("VOUT").copied().unwrap_or(0.0);
+    approx(fc, 1591.5, 80.0, "subckt RC -3dB cutoff Hz")
+}
+
+fn t32_touchstone_s2p() -> Result<(), String> {
+    let b = eval_source(find_template("rf-4layer-pi-filter").unwrap().spec)?;
+    let s2p = export_touchstone_s2p(&b);
+    check(
+        s2p.contains("# HZ S DB R 50")
+            && s2p
+                .lines()
+                .filter(|l| !l.starts_with('!') && !l.starts_with('#') && !l.trim().is_empty())
+                .count()
+                >= 50,
+        "Touchstone .s2p header or frequency rows invalid",
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]

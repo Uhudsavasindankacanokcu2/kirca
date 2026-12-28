@@ -16,7 +16,7 @@ Use `kirca` whenever you need deterministic electronics simulation, 2-layer PCB 
 
 ## Commands
 
-- `kirca eval <FILE.kirc|TEMPLATE|-> [--render OUT.png] [--view quad|top|iso|scope|xray] [--draw OUT.svg] [--fab OUT.zip] [--kicad OUT.kicad_pcb] [--netlist OUT.cir] [--strict] [--json]`
+- `kirca eval <FILE.kirc|TEMPLATE|-> [--render OUT.png] [--view quad|top|iso|scope|xray] [--draw OUT.svg] [--fab OUT.zip] [--kicad OUT.kicad_pcb] [--netlist OUT.cir] [--s2p OUT.s2p] [--strict] [--json]`
 - `kirca import <FILE.cir|-> [-o OUT.kirc]`
 - `kirca templates [--show <ID>] [--fixed] [--verify-all]`
 - `kirca mcp`

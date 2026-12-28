@@ -122,12 +122,13 @@ cargo build --release
 ## CLI reference
 
 ```bash
-# Simulate, route, check contracts, render studio PNG + blueprint SVG, export KiCad 8 + Gerber ZIP
-kirca eval usb-ldo-3v3 --strict \
+# Simulate, route, check contracts, render studio PNG + blueprint SVG, export KiCad 8 + Gerber ZIP + Touchstone .s2p
+kirca eval rf-4layer-pi-filter --strict \
   --render studio.png \
   --draw blueprint.svg \
   --kicad board.kicad_pcb \
   --fab fab-gerbers.zip \
+  --s2p filter.s2p \
   --netlist circuit.cir
 
 # Render a single panel view (quad, top, iso, scope, xray)
@@ -139,10 +140,10 @@ kirca eval rc-lowpass-1khz --json
 # Import a standard SPICE .cir netlist into an auto-placed .kirc board
 kirca import filter.cir -o filter.kirc
 
-# List or verify all 6 built-in reference boards
+# List or verify all 7 built-in reference boards
 kirca templates --verify-all
 
-# Run the 28 deterministic physics, routing, DRC, and export self-tests
+# Run the 32 deterministic physics, routing, 4-layer plane, subckt, Touchstone, and export self-tests
 kirca selftest
 
 # Benchmark the full end-to-end pipeline locally
@@ -184,7 +185,7 @@ Gate hardware pull requests in CI without installing KiCad or ngspice:
 
 ## Verification & self-test suite
 
-`kirca selftest` executes 28 deterministic checks covering engineering-unit parsing, exact DC resistor divider and Wheatstone bridge equations, Shockley diode/LED forward curves, LDO regulation, 2x op-amp gain, NMOS triode/cutoff switching, RC `63.2%` tau transient response, 20 kHz buck LC ripple filtering, AC `-3 dB` cutoff and `-45 deg` phase shift, SPICE `.cir` import, auto-placement, 2-layer A* routing with via insertion, courtyard/outline DRC, SPICE-coupled IPC-2221 ampacity and 0603 thermal derating, inline `assert` contracts, PNG/SVG/KiCad 8/PKZIP Gerber outputs, and MCP JSON-RPC roundtrips.
+`kirca selftest` executes 32 deterministic checks covering engineering-unit parsing, exact DC resistor divider and Wheatstone bridge equations, Shockley diode/LED forward curves, LDO regulation, 2x op-amp gain, NMOS triode/cutoff switching, RC `63.2%` tau transient response, 20 kHz buck LC ripple filtering, AC `-3 dB` cutoff and `-45 deg` phase shift, SPICE `.cir` + `.subckt` macro expansion, auto-placement, 2-layer and 4-layer (`In1.Cu`/`In2.Cu`) A* routing with stitching vias, courtyard/outline DRC, SPICE-coupled IPC-2221 ampacity and 0603 thermal derating, inline `assert` contracts, PNG/SVG/KiCad 8/PKZIP Gerber/Touchstone `.s2p` outputs, and MCP JSON-RPC roundtrips.
 
 ## License
 

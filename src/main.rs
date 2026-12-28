@@ -5,7 +5,10 @@ use std::process;
 
 use kirca::dsl::import_spice_cir;
 use kirca::eval_source;
-use kirca::export::{export_gerber_zip, export_kicad_pcb, export_spice_cir, render_blueprint_svg};
+use kirca::export::{
+    export_gerber_zip, export_kicad_pcb, export_spice_cir, export_touchstone_s2p,
+    render_blueprint_svg,
+};
 use kirca::mcp::serve_stdio;
 use kirca::render_png::{render_studio_png, RenderView};
 use kirca::report::{format_eval_json, format_eval_text};
@@ -24,8 +27,8 @@ USAGE:
 COMMANDS:
   eval <FILE.kirc|TEMPLATE|-> [--render OUT.png] [--view quad|top|iso|scope|xray]
                               [--draw OUT.svg] [--fab OUT.zip] [--kicad OUT.kicad_pcb]
-                              [--netlist OUT.cir] [--strict] [--json]
-                        Simulate SPICE (.op/.tran/.ac), auto-route 2L PCB, run IPC-2221 DRC, check contracts, and emit artifacts
+                              [--netlist OUT.cir] [--s2p OUT.s2p] [--strict] [--json]
+                        Simulate SPICE (.op/.tran/.ac), auto-route 2L/4L PCB, run IPC-2221 DRC, check contracts, and emit artifacts
   import <FILE.cir|-> [-o OUT.kirc]
                         Convert a standard SPICE .cir netlist into an auto-placed .kirc board spec
   templates [--show <ID>] [--fixed] [--verify-all]
@@ -118,6 +121,7 @@ fn cmd_eval(args: &[String]) -> i32 {
     let mut fab_path: Option<String> = None;
     let mut kicad_path: Option<String> = None;
     let mut netlist_path: Option<String> = None;
+    let mut s2p_path: Option<String> = None;
     let mut strict = false;
     let mut as_json = false;
 
@@ -146,6 +150,10 @@ fn cmd_eval(args: &[String]) -> i32 {
             }
             "--netlist" if i + 1 < args.len() => {
                 netlist_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--s2p" if i + 1 < args.len() => {
+                s2p_path = Some(args[i + 1].clone());
                 i += 2;
             }
             "--strict" => {
@@ -214,6 +222,13 @@ fn cmd_eval(args: &[String]) -> i32 {
     if let Some(p) = netlist_path {
         let cir = export_spice_cir(&bundle.spec);
         if let Err(e) = fs::write(&p, &cir) {
+            eprintln!("write {}: {}", p, e);
+            return 1;
+        }
+    }
+    if let Some(p) = s2p_path {
+        let s2p = export_touchstone_s2p(&bundle);
+        if let Err(e) = fs::write(&p, &s2p) {
             eprintln!("write {}: {}", p, e);
             return 1;
         }

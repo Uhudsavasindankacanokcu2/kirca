@@ -70,6 +70,6 @@ mod tests {
     #[test]
     fn selftest_suite_passes() {
         let count = crate::selftest::run_selftest().expect("kirca selftest failed");
-        assert_eq!(count, 28);
+        assert_eq!(count, 32);
     }
 }

@@ -18,7 +18,7 @@ pub fn find_template(id: &str) -> Option<&'static HardwareTemplate> {
         .find(|t| t.id.eq_ignore_ascii_case(id.trim()))
 }
 
-static TEMPLATES: [HardwareTemplate; 6] = [
+static TEMPLATES: [HardwareTemplate; 7] = [
     HardwareTemplate {
         id: "usb-ldo-3v3",
         category: "power",
@@ -183,6 +183,29 @@ static TEMPLATES: [HardwareTemplate; 6] = [
   assert dc(DRAIN) <= 0.35, "NMOS pulls drain low when Vgs=5V"
   assert vmax(DRAIN) >= 4.5, "Drain rises near 5V when MOSFET turns off"
   assert drc_errors() == 0 && unrouted() == 0, "Zero DRC"
+}
+"#,
+        fixed_spec: None,
+    },
+    HardwareTemplate {
+        id: "rf-4layer-pi-filter",
+        category: "rf-4layer",
+        summary: "4-layer (F.Cu/In1.Cu GND/In2.Cu PWR/B.Cu) RF RC pi-filter macro with AC sweep and Touchstone .s2p",
+        spec: r#"board "rf_4layer_pi_filter" size=(44mm, 26mm) layers=4 mask=matte_black trace=0.25mm {
+  vin  = net("VIN")
+  vout = net("VOUT")
+  gnd  = net("GND")
+
+  j1  = connector("J1", HDR2, pins=[vin, gnd], at=(6mm, 13mm))
+  v1  = vsource("V1", pos=vin, neg=gnd, dc=0.0, ac=1.0)
+  pi1 = rc_pi_filter("PI1", in=vin, out=vout, gnd=gnd, r=100, c1=100n, c2=100n, at=(22mm, 12mm))
+  rld = resistor("RL", 0603, val=1k, at=(32mm, 12mm), a=vout, b=gnd)
+  j2  = connector("J2", HDR2, pins=[vout, gnd], at=(38mm, 13mm))
+
+  sim ac(start=100, stop=1Meg, points=80)
+
+  assert cutoff_hz(VOUT) >= 14000 && cutoff_hz(VOUT) <= 20000, "Pi-filter -3dB corner around 17.5 kHz"
+  assert drc_errors() == 0 && unrouted() == 0, "Zero DRC on 4-layer stackup"
 }
 "#,
         fixed_spec: None,

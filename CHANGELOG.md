@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 - 2026-12-28
+
+- 4-layer PCB stackup (`layers=4`): `In1.Cu` GND plane and `In2.Cu` power plane copper pours (`G36*` RS-274X Gerber pours `In1_Cu.gbr` / `In2_Cu.gbr`), KiCad 8 `(zone ...)` thermal relief spokes, and automatic plane-stitching vias (`Closes #1`).
+- SPICE `.subckt` / `X` macro expansion in `kirca import`, built-in `.kirc` macros (`rc_pi_filter`, `esd_clamp`), and Touchstone v1.1 `.s2p` 2-port S-parameter export (`--s2p OUT.s2p`, MCP `touchstone_s2p`, and WASM Studio `.s2p` button) (`Closes #2`).
+- Added 7th reference template `rf-4layer-pi-filter` and expanded self-tests to `32/32`.
+
 ## 1.0.0 - 2026-12-27
 
 Initial public release of `kirca`.

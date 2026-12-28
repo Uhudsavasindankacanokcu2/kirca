@@ -5,7 +5,9 @@ use std::cell::RefCell;
 
 use crate::dsl::import_spice_cir;
 use crate::eval_source;
-use crate::export::{export_gerber_zip, export_kicad_pcb, render_blueprint_svg};
+use crate::export::{
+    export_gerber_zip, export_kicad_pcb, export_touchstone_s2p, render_blueprint_svg,
+};
 use crate::render_png::{render_studio_png, RenderView};
 use crate::report::format_eval_json;
 use crate::templates::find_template;
@@ -132,6 +134,15 @@ pub extern "C" fn kirca_wasm_kicad_pcb() -> i32 {
     let src = read_input_str();
     match eval_source(&src) {
         Ok(b) => store_output(export_kicad_pcb(&b).into_bytes()),
+        Err(e) => store_error(e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kirca_wasm_touchstone_s2p() -> i32 {
+    let src = read_input_str();
+    match eval_source(&src) {
+        Ok(b) => store_output(export_touchstone_s2p(&b).into_bytes()),
         Err(e) => store_error(e),
     }
 }

@@ -1036,6 +1036,142 @@ fn parse_kirc_board(src: &str) -> Result<BoardSpec, String> {
             }
         };
 
+        if fn_name == "rc_pi_filter" {
+            let id = args
+                .pos
+                .first()
+                .map(|s| s.trim_matches('"').to_string())
+                .or_else(|| lhs_opt.map(|s| s.to_ascii_uppercase()))
+                .unwrap_or_else(|| format!("PI{}", components.len() + 1));
+            let n_in = resolve_net(args.kv.get("in").map(|s| s.as_str()).unwrap_or("VIN"));
+            let n_out = resolve_net(args.kv.get("out").map(|s| s.as_str()).unwrap_or("VOUT"));
+            let n_gnd = resolve_net(args.kv.get("gnd").map(|s| s.as_str()).unwrap_or("GND"));
+            let r_val = args
+                .kv
+                .get("r")
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(50.0);
+            let c1_val = args
+                .kv
+                .get("c1")
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(100e-9);
+            let c2_val = args
+                .kv
+                .get("c2")
+                .and_then(|v| parse_eng_value(v).ok())
+                .unwrap_or(100e-9);
+            let (cx, cy, placed) = if let Some(at) = args.kv.get("at") {
+                let (x, y) = parse_pair_mm(at).ok_or_else(|| {
+                    format!("line {}: invalid at={} coordinate", line_idx + 1, at)
+                })?;
+                (x, y, true)
+            } else {
+                (0.0, 0.0, false)
+            };
+            components.push(Component {
+                id: format!("{}_C1", id),
+                kind: CompKind::Capacitor { farads: c1_val },
+                package: Package::Smd0603,
+                x_mm: if placed { (cx - 6.0).max(4.0) } else { 0.0 },
+                y_mm: if placed {
+                    (cy + 4.0).min(height_mm - 4.0)
+                } else {
+                    0.0
+                },
+                rot_deg: 0,
+                placed_explicit: placed,
+                pins: vec![n_in.clone(), n_gnd.clone()],
+                value_label: format_eng(c1_val, "F"),
+            });
+            components.push(Component {
+                id: format!("{}_R1", id),
+                kind: CompKind::Resistor { ohms: r_val },
+                package: Package::Smd0603,
+                x_mm: cx,
+                y_mm: cy,
+                rot_deg: 0,
+                placed_explicit: placed,
+                pins: vec![n_in, n_out.clone()],
+                value_label: format_eng(r_val, "R"),
+            });
+            components.push(Component {
+                id: format!("{}_C2", id),
+                kind: CompKind::Capacitor { farads: c2_val },
+                package: Package::Smd0603,
+                x_mm: if placed {
+                    (cx + 6.0).min(width_mm - 4.0)
+                } else {
+                    0.0
+                },
+                y_mm: if placed {
+                    (cy + 4.0).min(height_mm - 4.0)
+                } else {
+                    0.0
+                },
+                rot_deg: 0,
+                placed_explicit: placed,
+                pins: vec![n_out, n_gnd],
+                value_label: format_eng(c2_val, "F"),
+            });
+            continue;
+        }
+        if fn_name == "esd_clamp" {
+            let id = args
+                .pos
+                .first()
+                .map(|s| s.trim_matches('"').to_string())
+                .or_else(|| lhs_opt.map(|s| s.to_ascii_uppercase()))
+                .unwrap_or_else(|| format!("ESD{}", components.len() + 1));
+            let n_sig = resolve_net(args.kv.get("sig").map(|s| s.as_str()).unwrap_or("VIN"));
+            let n_vcc = resolve_net(args.kv.get("vcc").map(|s| s.as_str()).unwrap_or("V3V3"));
+            let n_gnd = resolve_net(args.kv.get("gnd").map(|s| s.as_str()).unwrap_or("GND"));
+            let (cx, cy, placed) = if let Some(at) = args.kv.get("at") {
+                let (x, y) = parse_pair_mm(at).ok_or_else(|| {
+                    format!("line {}: invalid at={} coordinate", line_idx + 1, at)
+                })?;
+                (x, y, true)
+            } else {
+                (0.0, 0.0, false)
+            };
+            let is_sat = is_from_vf(0.7, 1.5, 0.010);
+            components.push(Component {
+                id: format!("{}_DHI", id),
+                kind: CompKind::Diode {
+                    is_sat,
+                    n_ideal: 1.5,
+                    vf_nom: 0.7,
+                },
+                package: Package::Smd0603,
+                x_mm: cx,
+                y_mm: if placed { (cy - 3.5).max(4.0) } else { 0.0 },
+                rot_deg: 0,
+                placed_explicit: placed,
+                pins: vec![n_sig.clone(), n_vcc],
+                value_label: "ESD-HI".to_string(),
+            });
+            components.push(Component {
+                id: format!("{}_DLO", id),
+                kind: CompKind::Diode {
+                    is_sat,
+                    n_ideal: 1.5,
+                    vf_nom: 0.7,
+                },
+                package: Package::Smd0603,
+                x_mm: cx,
+                y_mm: if placed {
+                    (cy + 3.5).min(height_mm - 4.0)
+                } else {
+                    0.0
+                },
+                rot_deg: 0,
+                placed_explicit: placed,
+                pins: vec![n_gnd, n_sig],
+                value_label: "ESD-LO".to_string(),
+            });
+            continue;
+        }
+
         let comp = build_component(&fn_name, &args, lhs_opt, &resolve_net, line_idx + 1)?;
         components.push(comp);
     }
@@ -1521,11 +1657,15 @@ pub fn is_from_vf(vf_nom: f64, n_ideal: f64, i_nom: f64) -> f64 {
     (i_nom / exp_arg.exp()).max(1e-24)
 }
 
-/// Translate a standard SPICE `.cir` netlist into a declarative `.kirc` board specification.
+/// Translate a standard SPICE `.cir` netlist (including `.subckt` / `X` macro expansion)
+/// into a declarative `.kirc` board specification.
 pub fn import_spice_cir(src: &str) -> Result<String, String> {
     let mut name = "imported_spice".to_string();
-    let mut lines_out: Vec<String> = Vec::new();
+    let mut subckts: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    let mut top_lines: Vec<String> = Vec::new();
 
+    // Pass 1: extract `.subckt <name> <ports...> ... .ends` definitions and top-level statements.
+    let mut active_sub: Option<(String, Vec<String>, Vec<String>)> = None;
     for (idx, raw) in src.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() {
@@ -1546,6 +1686,70 @@ pub fn import_spice_cir(src: &str) -> Result<String, String> {
         if line.starts_with('*') || line.starts_with(';') {
             continue;
         }
+        let low = line.to_ascii_lowercase();
+        if low.starts_with(".subckt ") {
+            let toks: Vec<&str> = line.split_whitespace().collect();
+            if toks.len() >= 3 {
+                let sname = toks[1].to_ascii_lowercase();
+                let ports = toks[2..].iter().map(|s| s.to_string()).collect();
+                active_sub = Some((sname, ports, Vec::new()));
+            }
+            continue;
+        }
+        if low.starts_with(".ends") {
+            if let Some((sname, ports, body)) = active_sub.take() {
+                subckts.insert(sname, (ports, body));
+            }
+            continue;
+        }
+        if let Some((_, _, ref mut body)) = active_sub {
+            body.push(line.to_string());
+        } else {
+            top_lines.push(line.to_string());
+        }
+    }
+
+    // Pass 2: expand `X<id> <nodes...> <subckt>` instances into flat SPICE lines.
+    let mut flat_lines: Vec<String> = Vec::new();
+    for line in &top_lines {
+        let toks: Vec<&str> = line.split_whitespace().collect();
+        if toks.len() >= 3 && toks[0].to_ascii_uppercase().starts_with('X') {
+            let inst = toks[0];
+            let sname = toks[toks.len() - 1].to_ascii_lowercase();
+            let actual_nodes = &toks[1..toks.len() - 1];
+            if let Some((ports, body)) = subckts.get(&sname) {
+                let mut port_map: BTreeMap<String, String> = BTreeMap::new();
+                for (p, a) in ports.iter().zip(actual_nodes.iter()) {
+                    port_map.insert(p.to_ascii_lowercase(), (*a).to_string());
+                }
+                for bline in body {
+                    let btoks: Vec<&str> = bline.split_whitespace().collect();
+                    if btoks.len() < 4 {
+                        continue;
+                    }
+                    let dev = format!("{}_{}", btoks[0], inst);
+                    let map_node = |n: &str| -> String {
+                        if let Some(m) = port_map.get(&n.to_ascii_lowercase()) {
+                            m.clone()
+                        } else if n == "0" || n.eq_ignore_ascii_case("gnd") {
+                            "0".to_string()
+                        } else {
+                            format!("{}_{}", inst, n)
+                        }
+                    };
+                    let n1 = map_node(btoks[1]);
+                    let n2 = map_node(btoks[2]);
+                    let rest = btoks[3..].join(" ");
+                    flat_lines.push(format!("{} {} {} {}", dev, n1, n2, rest));
+                }
+                continue;
+            }
+        }
+        flat_lines.push(line.clone());
+    }
+
+    let mut lines_out: Vec<String> = Vec::new();
+    for line in &flat_lines {
         let low = line.to_ascii_lowercase();
         if low.starts_with(".end") || low.starts_with(".op") {
             continue;

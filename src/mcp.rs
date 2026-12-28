@@ -5,7 +5,9 @@ use std::io::{self, BufRead, Write};
 
 use crate::dsl::import_spice_cir;
 use crate::eval_source;
-use crate::export::{export_gerber_zip, export_kicad_pcb, render_blueprint_svg};
+use crate::export::{
+    export_gerber_zip, export_kicad_pcb, export_touchstone_s2p, render_blueprint_svg,
+};
 use crate::json::{escape_json, parse_json, JsonVal};
 use crate::render_png::{render_studio_png, RenderView};
 use crate::report::{format_eval_json, format_eval_text};
@@ -138,6 +140,18 @@ fn dispatch_tool(name: &str, args: Option<&JsonVal>) -> Result<String, String> {
                     "exported Gerber ZIP: {} ({} bytes)",
                     out,
                     zip.len()
+                ));
+            }
+            if let Some(out) = args
+                .and_then(|a| a.get("touchstone_s2p"))
+                .and_then(|v| v.as_str())
+            {
+                let s2p = export_touchstone_s2p(&bundle);
+                fs::write(out, &s2p).map_err(|e| format!("write {}: {}", out, e))?;
+                notes.push(format!(
+                    "exported Touchstone .s2p: {} ({} bytes)",
+                    out,
+                    s2p.len()
                 ));
             }
             let mut txt = format_eval_text(&bundle);

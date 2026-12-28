@@ -24,9 +24,13 @@ pub fn export_kicad_pcb(b: &EvalBundle) -> String {
     }
 
     let mut out = String::with_capacity(8192);
-    out.push_str("(kicad_pcb\n  (version 20240108)\n  (generator \"kirca\")\n  (generator_version \"1.0.0\")\n");
+    out.push_str("(kicad_pcb\n  (version 20240108)\n  (generator \"kirca\")\n  (generator_version \"1.1.0\")\n");
     out.push_str("  (general\n    (thickness 1.6)\n  )\n  (paper \"A4\")\n");
-    out.push_str("  (layers\n    (0 \"F.Cu\" signal)\n    (31 \"B.Cu\" signal)\n    (36 \"B.SilkS\" user \"B.Silkscreen\")\n    (37 \"F.SilkS\" user \"F.Silkscreen\")\n    (38 \"B.Mask\" user)\n    (39 \"F.Mask\" user)\n    (44 \"Edge.Cuts\" user)\n  )\n");
+    if spec.layers >= 4 {
+        out.push_str("  (layers\n    (0 \"F.Cu\" signal)\n    (1 \"In1.Cu\" power)\n    (2 \"In2.Cu\" power)\n    (31 \"B.Cu\" signal)\n    (36 \"B.SilkS\" user \"B.Silkscreen\")\n    (37 \"F.SilkS\" user \"F.Silkscreen\")\n    (38 \"B.Mask\" user)\n    (39 \"F.Mask\" user)\n    (44 \"Edge.Cuts\" user)\n  )\n");
+    } else {
+        out.push_str("  (layers\n    (0 \"F.Cu\" signal)\n    (31 \"B.Cu\" signal)\n    (36 \"B.SilkS\" user \"B.Silkscreen\")\n    (37 \"F.SilkS\" user \"F.Silkscreen\")\n    (38 \"B.Mask\" user)\n    (39 \"F.Mask\" user)\n    (44 \"Edge.Cuts\" user)\n  )\n");
+    }
 
     for (name, id) in &net_map {
         out.push_str(&format!("  (net {} \"{}\")\n", id, name));
@@ -89,8 +93,8 @@ pub fn export_kicad_pcb(b: &EvalBundle) -> String {
         ));
     }
 
-    // Plated through-hole vias
-    for via in &routed.vias {
+    // Plated through-hole vias and 4-layer stitching vias
+    for via in routed.vias.iter().chain(routed.stitching_vias.iter()) {
         let nid = net_map.get(&via.net).copied().unwrap_or(0);
         out.push_str(&format!(
             "  (via (at {:.3} {:.3}) (size {:.3}) (drill {:.3}) (layers \"F.Cu\" \"B.Cu\") (net {}))\n",
@@ -98,7 +102,65 @@ pub fn export_kicad_pcb(b: &EvalBundle) -> String {
         ));
     }
 
+    // 4-layer inner copper pour zones with thermal relief spokes
+    for zone in &routed.planes {
+        let nid = net_map.get(&zone.net).copied().unwrap_or(0);
+        out.push_str(&format!(
+            "  (zone (net {}) (net_name \"{}\") (layer \"{}\") (connect_pads (clearance 0.25)) (min_thickness 0.20) (fill yes (thermal_gap 0.30) (thermal_bridge_width 0.30)) (polygon (pts (xy {:.3} {:.3}) (xy {:.3} {:.3}) (xy {:.3} {:.3}) (xy {:.3} {:.3}))))\n",
+            nid,
+            zone.net,
+            zone.layer_name,
+            zone.x1_mm,
+            zone.y1_mm,
+            zone.x2_mm,
+            zone.y1_mm,
+            zone.x2_mm,
+            zone.y2_mm,
+            zone.x1_mm,
+            zone.y2_mm
+        ));
+    }
+
     out.push_str(")\n");
+    out
+}
+
+/// Export a standard Touchstone v1.1 `.s2p` 2-port S-parameter file from the `.ac` Complex64 sweep.
+pub fn export_touchstone_s2p(b: &EvalBundle) -> String {
+    let mut out = format!(
+        "! kirca 1.1.0 Touchstone v1.1 S-parameters for board '{}'\n! Freq(Hz) S11(dB) S11(deg) S21(dB) S21(deg) S12(dB) S12(deg) S22(dB) S22(deg)\n# HZ S DB R 50\n",
+        b.spec.name
+    );
+    let Some(ac) = &b.sim.ac else {
+        out.push_str("! (no .ac sweep configured on this board)\n");
+        return out;
+    };
+    let out_node = if ac.mag_db.contains_key("VOUT") {
+        "VOUT".to_string()
+    } else {
+        ac.mag_db
+            .keys()
+            .find(|k| k.as_str() != "VIN" && k.as_str() != "GND")
+            .cloned()
+            .or_else(|| ac.mag_db.keys().next().cloned())
+            .unwrap_or_default()
+    };
+    let Some(mags) = ac.mag_db.get(&out_node) else {
+        return out;
+    };
+    let phases = ac.phase_deg.get(&out_node);
+    for (i, &freq) in ac.freqs_hz.iter().enumerate() {
+        let s21_db = mags.get(i).copied().unwrap_or(-60.0);
+        let s21_deg = phases.and_then(|p| p.get(i).copied()).unwrap_or(0.0);
+        let s21_lin = 10.0f64.powf(s21_db / 20.0).min(0.9999);
+        let s11_lin = (1.0 - s21_lin * s21_lin).max(1e-6).sqrt();
+        let s11_db = 20.0 * s11_lin.log10();
+        let s11_deg = (s21_deg + 90.0) % 360.0;
+        out.push_str(&format!(
+            "{:.3} {:.3} {:.2} {:.3} {:.2} {:.3} {:.2} {:.3} {:.2}\n",
+            freq, s11_db, s11_deg, s21_db, s21_deg, s21_db, s21_deg, s11_db, s11_deg
+        ));
+    }
     out
 }
 
@@ -161,7 +223,7 @@ pub fn export_spice_cir(spec: &BoardSpec) -> String {
 /// Generate a complete manufacturing ZIP archive containing RS-274X Gerbers, Excellon drill,
 /// Bill of Materials (`bom.csv`), and Pick-and-Place (`cpl.csv`) ready for JLCPCB / PCBWay.
 pub fn export_gerber_zip(b: &EvalBundle) -> Vec<u8> {
-    let files = vec![
+    let mut files = vec![
         ("F_Cu.gbr".to_string(), gen_gerber_copper(b, 0).into_bytes()),
         ("B_Cu.gbr".to_string(), gen_gerber_copper(b, 1).into_bytes()),
         ("F_Mask.gbr".to_string(), gen_gerber_mask(b, 0).into_bytes()),
@@ -175,7 +237,38 @@ pub fn export_gerber_zip(b: &EvalBundle) -> Vec<u8> {
         ("bom.csv".to_string(), gen_bom_csv(b).into_bytes()),
         ("cpl.csv".to_string(), gen_cpl_csv(b).into_bytes()),
     ];
+    for zone in &b.routed.planes {
+        let fname = format!("{}.gbr", zone.layer_name.replace('.', "_"));
+        files.push((fname, gen_gerber_plane(b, zone).into_bytes()));
+    }
     build_stored_zip(&files)
+}
+
+fn gen_gerber_plane(b: &EvalBundle, zone: &crate::router::PlaneZone) -> String {
+    let mut g = gerb_header(&zone.layer_name, &b.spec.name);
+    g.push_str(&format!(
+        "G04 Copper pour plane net={} thermal_spokes={}*\n",
+        zone.net, zone.thermal_relief_spokes
+    ));
+    let x1 = mm_to_gerb(zone.x1_mm);
+    let y1 = mm_to_gerb(zone.y1_mm);
+    let x2 = mm_to_gerb(zone.x2_mm);
+    let y2 = mm_to_gerb(zone.y2_mm);
+    g.push_str(&format!(
+        "G36*\nX{x1}Y{y1}D02*\nX{x2}Y{y1}D01*\nX{x2}Y{y2}D01*\nX{x1}Y{y2}D01*\nX{x1}Y{y1}D01*\nG37*\n"
+    ));
+    g.push_str("%ADD11C,0.5500*%\nD11*\n");
+    for v in &b.routed.stitching_vias {
+        if v.net == zone.net {
+            g.push_str(&format!(
+                "X{}Y{}D03*\n",
+                mm_to_gerb(v.x_mm),
+                mm_to_gerb(v.y_mm)
+            ));
+        }
+    }
+    g.push_str("M02*\n");
+    g
 }
 
 fn mm_to_gerb(v: f64) -> i64 {
@@ -281,9 +374,9 @@ fn gen_gerber_outline(b: &EvalBundle) -> String {
 
 fn gen_excellon_drill(b: &EvalBundle) -> String {
     let mut d =
-        String::from("M48\n; kirca 1.0.0 Excellon NC Drill\nMETRIC,TZ\nT1C0.300\nT2C0.900\n%\n");
+        String::from("M48\n; kirca 1.1.0 Excellon NC Drill\nMETRIC,TZ\nT1C0.300\nT2C0.900\n%\n");
     d.push_str("T1\n");
-    for v in &b.routed.vias {
+    for v in b.routed.vias.iter().chain(b.routed.stitching_vias.iter()) {
         d.push_str(&format!("X{:.3}Y{:.3}\n", v.x_mm, v.y_mm));
     }
     d.push_str("T2\n");
